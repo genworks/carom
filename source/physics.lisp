@@ -84,6 +84,21 @@ circles, ball radius, cushion restitution, and friction coefficients."
   "Coerce number X to double-float."
   (coerce x 'double-float))
 
+(defun cr-num (x default &optional (lo -1.0d3) (hi 1.0d3))
+  "X as a double-float clamped to [LO, HI] when X is a real number of sane size, else DEFAULT.
+For values that arrive from a browser: strings, objects, NIL and huge integers become DEFAULT."
+  (if (and (realp x) (< (abs x) 1.0d15))
+      (cr-clamp (coerce x 'double-float) (cr-df lo) (cr-df hi))
+      default))
+
+(defun cr-num-list (v n default &optional (lo -1.0d3) (hi 1.0d3))
+  "The first N elements of list or vector V as numbers (see CR-NUM), or DEFAULT when V is not
+a list or vector (a string is not one) of at least N elements."
+  (if (and (or (listp v) (vectorp v)) (not (stringp v)) (>= (length v) n))
+      (loop for i below n
+            collect (cr-num (elt v i) 0.0d0 lo hi))
+      default))
+
 (defun cr-round4 (x)
   "Round number X to 4 decimal places as a single-float for compact JSON keyframes."
   (coerce (/ (fround (* (cr-df x) 10000.0d0)) 10000.0d0) 'single-float))
@@ -225,13 +240,13 @@ contact with an object ball, which is what the rail rule counts."
       (return-from simulate-shot
         (list :ok nil :error "Cue ball is not active on the table."
               :keyframes nil :events nil :final-balls (cr-export-balls sim))))
-    (multiple-value-bind (dx dy)
-        (cr-normalize-2d (or (first direction) 1.0d0)
-                         (or (second direction) 0.0d0))
+    (destructuring-bind (dir-x dir-y) (cr-num-list direction 2 '(1.0d0 0.0d0) -10.0d0 10.0d0)
+     (destructuring-bind (spin-x spin-y) (cr-num-list spin 2 '(0.0d0 0.0d0) -1.0d0 1.0d0)
+      (multiple-value-bind (dx dy)
+        (cr-normalize-2d dir-x dir-y)
       (multiple-value-bind (sx sy)
-          (cr-clamp-spin (or (first spin) 0.0d0)
-                         (or (second spin) 0.0d0))
-        (let* ((spd (cr-clamp (cr-df (or speed 2.0d0)) 0.05d0 12.0d0))
+          (cr-clamp-spin spin-x spin-y)
+        (let* ((spd (cr-num speed 2.0d0 0.05d0 12.0d0))
                (prev-coords (make-hash-table :test 'eql))
                (keyframes nil)
                (events-ref (list nil))
@@ -469,7 +484,7 @@ contact with an object ball, which is what the rail rule counts."
                   :cushion-hit-balls (sort cushion-balls #'<)
                   :cushion-after-contact-balls (sort after-balls #'<)
                   :scratch? scratch?
-                  :duration (cr-round3 sim-time))))))))
+                  :duration (cr-round3 sim-time))))))))))
 
 (defun cr-simulate-plist (table balls plist)
   "Convenience wrapper accepting (:action :shoot :player-id ... :cue-origin ... :direction ... :speed ... :spin ...)."

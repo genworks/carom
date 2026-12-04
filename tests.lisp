@@ -365,12 +365,61 @@
                   (= (the-object tbl carom::shot-seq) (1+ seq))
                   (getf (the-object tbl carom::game-state) :break?))))))
 
+(defun test-input-hardening ()
+  ;; What a browser may send in place of numbers: strings, objects, NIL, huge integers.
+  ;; None may signal; each takes its default or is refused.
+  (let ((tbl (carom::cr-find-table (carom::cr-fresh-table-name) :mode :practice))
+        (obj (make-hash-table :test 'equal)))
+    (carom::cr-table-join! tbl "visitor-solo" "p1")
+    (let ((results
+            (list (carom::cr-table-shoot! tbl "visitor-solo" :direction "abc" :speed "fast" :spin obj)
+                  (carom::cr-table-shoot! tbl "visitor-solo" :direction (list (expt 10 400) 1d300) :speed (expt 10 400) :spin (list "x" nil))
+                  (carom::cr-table-shoot! tbl "visitor-solo" :direction (vector 0 0 0) :speed -5 :spin (vector 9 9)))))
+      (check "shot-inputs-sanitized"
+             (every (lambda (r) (getf r :ok)) results)))
+    (check "placement-inputs-sanitized"
+           (let ((r (carom::cr-table-place-cue-ball! tbl "visitor-solo" "left" (expt 10 400))))
+             (and (listp r) (not (getf r :ok)))))
+    (check "pose-inputs-sanitized"
+           (progn
+             (carom::cr-table-update-pose!
+              tbl "visitor-solo"
+              (carom::cr-json-hash "head" (vector (expt 10 400) "a" nil obj 1 2 3)
+                                   "leftHand" "not-a-vector"
+                                   "aiming" "yes"
+                                   "timestamp" (expt 10 400)))
+             (let ((p (aref (carom::cr-table-poses-json tbl) 0)))
+               (and (every #'numberp (gethash "head" p))
+                    (eq (gethash "aiming" p) yason:false)))))))
+
+(defun test-table-registry-cap ()
+  ;; The registry never grows past its cap: unseated idle tables give way, then it refuses.
+  (let ((carom::*cr-tables* (make-hash-table :test 'equal))
+        (carom::*cr-max-tables* 3))
+    (let ((t1 (carom::cr-find-table "cap-one"))
+          (t2 (carom::cr-find-table "cap-two"))
+          (t3 (carom::cr-find-table "cap-three")))
+      (carom::cr-table-join! t1 "visitor-cap1" "p1")
+      (carom::cr-table-join! t2 "visitor-cap2" "p1")
+      (let ((refused (carom::cr-find-table "cap-four")))
+        (the-object t3 (set-slot! :last-active (- (get-universal-time) 3600)))
+        (let ((admitted (carom::cr-find-table "cap-five")))
+          (check "table-registry-cap"
+                 (and t1 t2 t3
+                      (null refused)
+                      admitted
+                      (null (carom::cr-lookup-table "cap-three"))
+                      (carom::cr-lookup-table "cap-one")
+                      (= (hash-table-count carom::*cr-tables*) 3))))))))
+
 (defun run-all ()
   (setf *pass* 0 *fail* 0 *failures* nil)
   (test-physics)
   (test-rules)
   (test-table-and-avatars)
   (test-seat-security)
+  (test-input-hardening)
+  (test-table-registry-cap)
   (let ((res (list :ok (zerop *fail*)
                    :passed *pass*
                    :failed *fail*

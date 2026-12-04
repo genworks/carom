@@ -163,8 +163,10 @@ circles, ball radius, cushion restitution, and friction coefficients."
         when (<= (+ (* dx dx) (* dy dy)) (* pr pr))
           return p))
 
-(defun cr-apply-cushion-bounce! (b nx ny rest-c cushion-hits-ht wall-key time events-ref)
-  "Reflect ball B against cushion with inward unit normal (NX, NY) and English spin transfer."
+(defun cr-apply-cushion-bounce! (b nx ny rest-c cushion-hits-ht wall-key time events-ref &optional after-contact-ht)
+  "Reflect ball B against cushion with inward unit normal (NX, NY) and English spin transfer.
+Records B in CUSHION-HITS-HT, and in AFTER-CONTACT-HT when that is given (the caller gives it
+once the cue ball has struck an object ball)."
   (let* ((vx (cr-sim-ball-vx b))
          (vy (cr-sim-ball-vy b))
          ;; Tangent pointing to shooter's right when looking into the wall
@@ -182,6 +184,8 @@ circles, ball radius, cushion restitution, and friction coefficients."
               (cr-sim-ball-spin-side b) (* (cr-sim-ball-spin-side b) 0.55d0)
               (cr-sim-ball-spin-long b) (* (cr-sim-ball-spin-long b) 0.65d0))
         (setf (gethash (cr-sim-ball-id b) cushion-hits-ht) t)
+        (when after-contact-ht
+          (setf (gethash (cr-sim-ball-id b) after-contact-ht) t))
         (let ((last-wall (car (cdr wall-key))))
           (when (or (null last-wall) (> (- time last-wall) 0.03d0))
             (push (list :type :cushion-hit
@@ -197,7 +201,10 @@ circles, ball radius, cushion restitution, and friction coefficients."
   "Run deterministic sub-stepped 2D billiards physics for a shot on TABLE.
 Accepts (:action :shoot :player-id ID :cue-origin (x y z) :direction (dx dy dz) :speed S :spin (sx sy)).
 Returns plist (:ok t :player-id ... :keyframes (...) :events (...) :final-balls (...)
-               :first-hit id-or-nil :pocketed (...) :cushion-hit-balls (...) :scratch? bool :duration sec)."
+               :first-hit id-or-nil :pocketed (...) :cushion-hit-balls (...)
+               :cushion-after-contact-balls (...) :scratch? bool :duration sec).
+:cushion-after-contact-balls names the balls that struck a cushion after the cue ball's first
+contact with an object ball, which is what the rail rule counts."
   (declare (ignore action cue-origin))
   (let* ((sim (cr-make-sim-balls balls))
          (cue (find 0 sim :key #'cr-sim-ball-id))
@@ -230,6 +237,7 @@ Returns plist (:ok t :player-id ... :keyframes (...) :events (...) :final-balls 
                (events-ref (list nil))
                (wall-times (make-hash-table :test 'equal))
                (cushion-hits-ht (make-hash-table :test 'eql))
+               (cushion-after-ht (make-hash-table :test 'eql))
                (pocketed nil)
                (scratch? nil)
                (first-hit nil)
@@ -346,25 +354,29 @@ Returns plist (:ok t :player-id ... :keyframes (...) :events (...) :final-balls 
                              (setf (cr-sim-ball-x b) min-x)
                              (let* ((k (list bid :left))
                                     (wt (list :left (gethash k wall-times))))
-                               (cr-apply-cushion-bounce! b 1.0d0 0.0d0 rest-c cushion-hits-ht wt sim-time events-ref)
+                               (cr-apply-cushion-bounce! b 1.0d0 0.0d0 rest-c cushion-hits-ht wt sim-time events-ref
+                                                         (and first-hit cushion-after-ht))
                                (setf (gethash k wall-times) sim-time)))
                            (when (> bx max-x)
                              (setf (cr-sim-ball-x b) max-x)
                              (let* ((k (list bid :right))
                                     (wt (list :right (gethash k wall-times))))
-                               (cr-apply-cushion-bounce! b -1.0d0 0.0d0 rest-c cushion-hits-ht wt sim-time events-ref)
+                               (cr-apply-cushion-bounce! b -1.0d0 0.0d0 rest-c cushion-hits-ht wt sim-time events-ref
+                                                         (and first-hit cushion-after-ht))
                                (setf (gethash k wall-times) sim-time)))
                            (when (< by min-y)
                              (setf (cr-sim-ball-y b) min-y)
                              (let* ((k (list bid :bottom))
                                     (wt (list :bottom (gethash k wall-times))))
-                               (cr-apply-cushion-bounce! b 0.0d0 1.0d0 rest-c cushion-hits-ht wt sim-time events-ref)
+                               (cr-apply-cushion-bounce! b 0.0d0 1.0d0 rest-c cushion-hits-ht wt sim-time events-ref
+                                                         (and first-hit cushion-after-ht))
                                (setf (gethash k wall-times) sim-time)))
                            (when (> by max-y)
                              (setf (cr-sim-ball-y b) max-y)
                              (let* ((k (list bid :top))
                                     (wt (list :top (gethash k wall-times))))
-                               (cr-apply-cushion-bounce! b 0.0d0 -1.0d0 rest-c cushion-hits-ht wt sim-time events-ref)
+                               (cr-apply-cushion-bounce! b 0.0d0 -1.0d0 rest-c cushion-hits-ht wt sim-time events-ref
+                                                         (and first-hit cushion-after-ht))
                                (setf (gethash k wall-times) sim-time)))))
               ;; 4. Pairwise ball-ball rigid-body collisions
               (let ((n (length sim)))
@@ -443,8 +455,10 @@ Returns plist (:ok t :player-id ... :keyframes (...) :events (...) :final-balls 
                 (let ((kf (cr-snapshot-frame sim-time sim prev-coords)))
                   (when kf (push kf keyframes)))
                 (return))))
-          (let ((cushion-balls nil))
+          (let ((cushion-balls nil)
+                (after-balls nil))
             (maphash (lambda (k v) (declare (ignore v)) (push k cushion-balls)) cushion-hits-ht)
+            (maphash (lambda (k v) (declare (ignore v)) (push k after-balls)) cushion-after-ht)
             (list :ok t
                   :player-id (or player-id "p1")
                   :keyframes (nreverse keyframes)
@@ -453,6 +467,7 @@ Returns plist (:ok t :player-id ... :keyframes (...) :events (...) :final-balls 
                   :first-hit first-hit
                   :pocketed (nreverse pocketed)
                   :cushion-hit-balls (sort cushion-balls #'<)
+                  :cushion-after-contact-balls (sort after-balls #'<)
                   :scratch? scratch?
                   :duration (cr-round3 sim-time))))))))
 

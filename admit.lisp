@@ -10,11 +10,13 @@
 ;;;
 ;;; Verifies a single-file web app model before deployment:
 ;;;   - no in-package form,
+;;;   - no control characters (outside newline/tab),
+;;;   - under the 3 MB size cap,
 ;;;   - no foreign definitions outside its session package,
 ;;;   - zero compiler warnings on a cold compile in a fresh package.
 ;;;
 ;;; Usage:
-;;;   (load "/projects/gw/carom/admit.lisp")
+;;;   (load "admit.lisp")                 ; from the checkout's own directory
 ;;;   (carom-admit:check "/tmp/carom-handover.lisp")
 ;;;   => (:ADMITTED T :WARNINGS NIL)
 
@@ -42,6 +44,13 @@
     (loop for line = (read-line in nil) while line
           thereis (let ((l (string-left-trim " 	" line)))
                     (and (> (length l) 11) (string-equal "(in-package" l :end2 11))))))
+
+(defun control-char-pos (source)
+  (loop for ch across source
+        for idx from 0
+        for code = (char-code ch)
+        when (and (< code 32) (not (member code '(9 10 13))))
+          return (list idx code)))
 
 (defun method-on-own-class? (form package)
   (let ((lambda-list (find-if #'listp (cddr form))))
@@ -77,19 +86,8 @@
                               found :test #'equal))))))
     (nreverse found)))
 
-(defun substituted-copy (file substitutions)
-  (let ((text (uiop:read-file-string file))
-        (copy (format nil "/tmp/carom-admit-copy-~d.lisp" (get-universal-time))))
-    (loop for (old . new) in substitutions
-          do (loop for at = (search old text) while at
-                   do (setq text (concatenate 'string (subseq text 0 at) new (subseq text (+ at (length old)))))))
-    (with-open-file (out copy :direction :output :if-exists :supersede)
-      (write-string text out))
-    copy))
-
-(defun compile-cold (file &key substitutions)
+(defun compile-cold (file)
   (let* ((package (fresh-package))
-         (source (if substitutions (substituted-copy file substitutions) file))
          (fasl (format nil "/tmp/~a.fasl" (package-name package)))
          (warnings nil))
     (unwind-protect
@@ -100,22 +98,22 @@
                  (*error-output* (make-broadcast-stream))
                  (*standard-output* (make-broadcast-stream)))
              (with-compilation-unit (:override t)
-               (compile-file source :output-file fasl))))
+               (compile-file file :output-file fasl))))
       (ignore-errors (delete-file fasl))
-      (when substitutions (ignore-errors (delete-file source)))
       (delete-package package))
     (remove-duplicates (nreverse warnings) :test #'string= :from-end t)))
 
-(defun check (file &key (rule :lens-by-type) (compile t) substitutions)
-  (let* ((source (if substitutions
-                     (let ((copy (substituted-copy file substitutions)))
-                       (prog1 (uiop:read-file-string copy) (delete-file copy)))
-                     (uiop:read-file-string file)))
+(defun check (file &key (rule :lens-by-type) (compile t))
+  (let* ((source (uiop:read-file-string file :external-format :utf-8))
+         (bytes (length source))
+         (too-big (> bytes (* 3 1024 1024)))
+         (ctrl (control-char-pos source))
          (package (fresh-package))
          (in-package (in-package-line? source))
          (foreign (unwind-protect (foreign-definitions package source rule)
                     (delete-package package)))
-         (warnings (when compile (compile-cold file :substitutions substitutions))))
-    (if (or in-package foreign)
-        (list :admitted nil :in-package-line in-package :foreign foreign :warnings warnings)
+         (warnings (when compile (compile-cold file))))
+    (if (or in-package foreign too-big ctrl)
+        (list :admitted nil :in-package-line in-package :foreign foreign
+              :too-big too-big :control-char ctrl :bytes bytes :warnings warnings)
         (list :admitted t :warnings warnings))))

@@ -126,8 +126,22 @@ shot history/keyframes, and 15-20 Hz multiplayer avatar pose buffer."
     (bt:with-lock-held (*cr-tables-lock*)
       (gethash clean *cr-tables*))))
 
+(defparameter *cr-full-notice* "Every table is busy right now; please try again in a few minutes."
+  "What a visitor reads when the registry is full and no table can be made.")
+
+(defparameter *cr-unseated-idle-seconds* 600
+  "A table with no one seated, idle this long, may give way to a new table when the
+registry is full.")
+
+(defun cr-table-unseated-p (tbl)
+  "True when no visitor (computer seats aside) holds a seat at TBL."
+  (not (or (stringp (the-object tbl p1-holder)) (stringp (the-object tbl p2-holder)))))
+
 (defun cr-find-table (name &key (mode :eight-ball))
-  "Find or create shared CAROM-TABLE named NAME."
+  "Find or create shared CAROM-TABLE named NAME.  The registry holds at most *cr-max-tables*:
+when it is full, tables idle past *cr-idle-seconds*, and unseated tables idle past
+*cr-unseated-idle-seconds*, are dropped; if it is still full, no table is made and the
+answer is NIL."
   (let ((clean (cr-clean-name name)))
     (bt:with-lock-held (*cr-tables-lock*)
       (or (gethash clean *cr-tables*)
@@ -136,12 +150,16 @@ shot history/keyframes, and 15-20 Hz multiplayer avatar pose buffer."
               (let ((now (get-universal-time))
                     (stale nil))
                 (maphash (lambda (k tbl)
-                           (when (> (- now (the-object tbl last-active)) *cr-idle-seconds*)
-                             (push k stale)))
+                           (let ((idle (- now (the-object tbl last-active))))
+                             (when (or (> idle *cr-idle-seconds*)
+                                       (and (> idle *cr-unseated-idle-seconds*)
+                                            (cr-table-unseated-p tbl)))
+                               (push k stale))))
                          *cr-tables*)
                 (dolist (k stale) (remhash k *cr-tables*))))
-            (setf (gethash clean *cr-tables*)
-                  (make-object 'carom-table :name clean :initial-mode mode)))))))
+            (when (< (hash-table-count *cr-tables*) *cr-max-tables*)
+              (setf (gethash clean *cr-tables*)
+                    (make-object 'carom-table :name clean :initial-mode mode))))))))
 
 (defun cr-live-tables ()
   "Return list of (name . tbl) sorted newest-active first."
@@ -272,7 +290,9 @@ Returns (:ok t) or (:ok nil :error text)."
   "Place cue ball at (X, Y) when ball-in-hand is active for SHOOTER-OR-VISITOR."
   (prog1
       (bt:with-lock-held ((the-object tbl tbl-lock))
-        (let* ((st (the-object tbl game-state))
+        (let* ((x (cr-num x nil -2.0d0 2.0d0))
+               (y (cr-num y nil -2.0d0 2.0d0))
+               (st (the-object tbl game-state))
                (mode (cr-normalize-mode (getf st :mode)))
                (bih (getf st :ball-in-hand))
                (seat (or (cr-seat-of-unlocked tbl shooter-or-visitor)
@@ -285,6 +305,8 @@ Returns (:ok t) or (:ok nil :error text)."
                  (list :ok nil :error "Not your turn."))
                 ((not bih)
                  (list :ok nil :error "Ball in hand is not active."))
+                ((not (and x y))
+                 (list :ok nil :error "Invalid cue ball position."))
                 (t
                  (multiple-value-bind (new-balls valid?)
                      (cr-place-cue-ball-in-list
@@ -330,7 +352,10 @@ Returns (:ok t) or (:ok nil :error text)."
 (defun cr-table-shoot! (tbl shooter-or-visitor &key cue-origin direction speed spin)
   "Execute an authoritative shot on TBL for SHOOTER-OR-VISITOR ('p1', 'p2', or visitor key).
 Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
-  (let ((res
+  (let* ((direction (append (cr-num-list direction 2 '(1.0d0 0.0d0) -10.0d0 10.0d0) (list 0.0d0)))
+         (speed (cr-num speed 2.0d0 0.05d0 12.0d0))
+         (spin (cr-num-list spin 2 '(0.0d0 0.0d0) -1.0d0 1.0d0))
+         (res
          (bt:with-lock-held ((the-object tbl tbl-lock))
            (let* ((st (the-object tbl game-state))
                   (mode (cr-normalize-mode (getf st :mode)))
@@ -401,12 +426,9 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
 
 (defun cr-sanitize-vec (v len default)
   "Normalize numeric array/list V to a vector of LEN single-floats."
-  (let ((arr (if (or (vectorp v) (listp v)) (coerce v 'list) nil)))
-    (if (>= (length arr) len)
-        (coerce (loop for i below len
-                      for x = (nth i arr)
-                      collect (if (numberp x) (cr-round4 x) 0.0))
-                'vector)
+  (let ((nums (cr-num-list v len nil -100.0d0 100.0d0)))
+    (if nums
+        (coerce (mapcar #'cr-round4 nums) 'vector)
         default)))
 
 (defun cr-table-update-pose! (tbl player-id pose-ht &key name seat)
@@ -416,11 +438,10 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
           (head (cr-sanitize-vec (gethash "head" pose-ht) 7 #(0.0 1.45 1.1 0.0 0.0 0.0 1.0)))
           (lh (cr-sanitize-vec (gethash "leftHand" pose-ht) 7 #(-0.2 1.05 0.8 0.0 0.0 0.0 1.0)))
           (rh (cr-sanitize-vec (gethash "rightHand" pose-ht) 7 #(0.2 1.05 0.8 0.0 0.0 0.0 1.0)))
-          (aiming (and (gethash "aiming" pose-ht) t))
+          (aiming (eq (gethash "aiming" pose-ht) t))
           (cue-origin (cr-sanitize-vec (gethash "cueOrigin" pose-ht) 3 #(-0.635 0.0 0.76)))
           (cue-dir (cr-sanitize-vec (gethash "cueDir" pose-ht) 3 #(1.0 0.0 0.0)))
-          (ts (let ((tv (gethash "timestamp" pose-ht)))
-                (if (numberp tv) (cr-df tv) 0.0d0))))
+          (ts (cr-num (gethash "timestamp" pose-ht) 0.0d0 0.0d0 1.0d13)))
       (bt:with-lock-held ((the-object tbl tbl-lock))
         (let* ((poses (the-object tbl poses))
                (stale nil)

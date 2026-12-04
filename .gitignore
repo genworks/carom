@@ -1,0 +1,7 @@
+*.fasl
+*.lx64fsl
+*.x86fsl
+*.dfsl
+*.ufsl
+carom.lisp
+/tmp/

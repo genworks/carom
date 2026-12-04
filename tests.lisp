@@ -1,0 +1,302 @@
+;;;; Copyright (C) 2026 Genworks International
+;;;;
+;;;; This program is free software: you can redistribute it and/or modify
+;;;; it under the terms of the GNU Affero General Public License as
+;;;; published by the Free Software Foundation, either version 3 of the
+;;;; License, or (at your option) any later version.  Distributed WITHOUT
+;;;; ANY WARRANTY; see <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+;;; tests.lisp -- automated test suite for Carom.
+;;;
+;;;   (load "/projects/gw/carom/load.lisp")
+;;;   (load "/projects/gw/carom/tests.lisp")
+;;;   (carom-tests:run-all)
+
+(in-package :cl-user)
+
+(gdl:define-package :carom-tests
+  (:export #:run-all))
+
+(in-package :carom-tests)
+
+(defvar *pass* 0)
+(defvar *fail* 0)
+(defvar *failures* nil)
+
+(defmacro check (name form)
+  `(handler-case
+       (if ,form
+           (incf *pass*)
+           (progn (incf *fail*) (push (list ,name :failed) *failures*)))
+     (error (e)
+       (incf *fail*)
+       (push (list ,name :error (princ-to-string e)) *failures*))))
+
+(defun find-ball (balls id)
+  (find id balls :key (lambda (b) (getf b :id))))
+
+(defun test-physics ()
+  (let ((tbl (gdl:make-object 'carom::billiard-table)))
+    (check "table-dimensions"
+           (and (= (the-object tbl carom::length) 2.54d0)
+                (= (the-object tbl carom::width) 1.27d0)
+                (= (the-object tbl carom::corner-r) 0.058d0)
+                (= (the-object tbl carom::side-r) 0.052d0)
+                (= (the-object tbl carom::ball-radius) 0.0285d0)
+                (= (length (the-object tbl carom::pockets)) 6)))
+
+    ;; Deterministic repeatability
+    (let* ((balls (list (list :id 0 :x -0.5d0 :y 0.0d0 :active t)
+                        (list :id 1 :x 0.0d0 :y 0.02d0 :active t)))
+           (r1 (carom::cr-simulate-plist tbl balls '(:action :shoot :player-id "p1" :cue-origin (-0.5 0.0 0.76) :direction (1.0 0.03 0.0) :speed 2.4 :spin (0.2 -0.3))))
+           (r2 (carom::cr-simulate-plist tbl balls '(:action :shoot :player-id "p1" :cue-origin (-0.5 0.0 0.76) :direction (1.0 0.03 0.0) :speed 2.4 :spin (0.2 -0.3)))))
+      (check "deterministic-repeatability"
+             (and (getf r1 :ok)
+                  (equal (getf r1 :keyframes) (getf r2 :keyframes))
+                  (equal (getf r1 :final-balls) (getf r2 :final-balls)))))
+
+    ;; Straight collision
+    (let* ((balls (list (list :id 0 :x -0.5d0 :y 0.0d0 :active t)
+                        (list :id 1 :x -0.1d0 :y 0.0d0 :active t)))
+           (res (carom::simulate-shot tbl balls :direction '(1.0 0.0 0.0) :speed 1.0d0 :spin '(0.0 0.0)))
+           (b1 (find-ball (getf res :final-balls) 1)))
+      (check "straight-collision"
+             (and (eql (getf res :first-hit) 1)
+                  (> (getf b1 :x) 0.1d0)
+                  (some (lambda (e) (eq (getf e :type) :ball-hit)) (getf res :events)))))
+
+    ;; Cushion bank
+    (let* ((balls (list (list :id 0 :x 0.5d0 :y 0.0d0 :active t)))
+           (res (carom::simulate-shot tbl balls :direction '(0.0 1.0 0.0) :speed 1.6d0 :spin '(0.0 0.0)))
+           (ev (find :cushion-hit (getf res :events) :key (lambda (e) (getf e :type)))))
+      (check "cushion-bank"
+             (and ev
+                  (eq (getf ev :wall) :top)
+                  (member 0 (getf res :cushion-hit-balls)))))
+
+    ;; Follow vs Stun vs Draw spin divergence
+    (let* ((balls (list (list :id 0 :x -0.5d0 :y 0.0d0 :active t)
+                        (list :id 1 :x -0.1d0 :y 0.0d0 :active t)))
+           (r-stun (carom::simulate-shot tbl balls :direction '(1.0 0.0 0.0) :speed 1.0d0 :spin '(0.0 0.0)))
+           (r-follow (carom::simulate-shot tbl balls :direction '(1.0 0.0 0.0) :speed 1.0d0 :spin '(0.0 0.9)))
+           (r-draw (carom::simulate-shot tbl balls :direction '(1.0 0.0 0.0) :speed 1.0d0 :spin '(0.0 -0.9)))
+           (x-stun (getf (find-ball (getf r-stun :final-balls) 0) :x))
+           (x-follow (getf (find-ball (getf r-follow :final-balls) 0) :x))
+           (x-draw (getf (find-ball (getf r-draw :final-balls) 0) :x)))
+      (check "follow-draw-spin-divergence"
+             (and (> x-follow (+ x-stun 0.15d0))
+                  (< x-draw (- x-stun 0.05d0)))))
+
+    ;; Left vs Right English cushion rebound divergence
+    (let* ((balls (list (list :id 0 :x 0.5d0 :y 0.0d0 :active t)))
+           (r-left (carom::simulate-shot tbl balls :direction '(0.0 1.0 0.0) :speed 2.2d0 :spin '(-0.9 0.0)))
+           (r-right (carom::simulate-shot tbl balls :direction '(0.0 1.0 0.0) :speed 2.2d0 :spin '(0.9 0.0)))
+           (x-left (getf (find-ball (getf r-left :final-balls) 0) :x))
+           (x-right (getf (find-ball (getf r-right :final-balls) 0) :x)))
+      (check "english-spin-divergence"
+             (and (< x-left 0.0d0)
+                  (> x-right 0.8d0)
+                  (> (- x-right x-left) 1.0d0))))
+
+    ;; Pocket capture
+    (let* ((balls (list (list :id 0 :x 0.8d0 :y 0.25d0 :active t)
+                        (list :id 3 :x 1.15d0 :y 0.53d0 :active t)))
+           (res (carom::simulate-shot tbl balls :direction '(0.35 0.28 0.0) :speed 2.0d0 :spin '(0.0 0.0)))
+           (b3 (find-ball (getf res :final-balls) 3)))
+      (check "pocket-capture"
+             (and (member 3 (getf res :pocketed))
+                  (not (getf b3 :active))
+                  (equal (getf b3 :pocket-id) "tr")
+                  (some (lambda (e) (and (eq (getf e :type) :pocketed) (= (getf e :ball-id) 3)))
+                        (getf res :events)))))
+
+    ;; Scratch detection
+    (let* ((balls (list (list :id 0 :x 0.9d0 :y 0.3d0 :active t)))
+           (res (carom::simulate-shot tbl balls :direction '(0.37 0.335 0.0) :speed 1.8d0 :spin '(0.0 0.0)))
+           (cue (find-ball (getf res :final-balls) 0)))
+      (check "scratch-detection"
+             (and (getf res :scratch?)
+                  (not (getf cue :active))
+                  (some (lambda (e) (eq (getf e :type) :scratch)) (getf res :events)))))))
+
+(defun test-rules ()
+  (let ((tbl (gdl:make-object 'carom::billiard-table)))
+    ;; 8-ball rack
+    (let ((r8 (carom::cr-rack-eight-ball)))
+      (check "eight-ball-rack"
+             (and (= (length r8) 16)
+                  (= (getf (find-ball r8 0) :x) -0.635d0)
+                  (= (getf (find-ball r8 1) :x) 0.635d0)
+                  (= (getf (find-ball r8 8) :y) 0.0d0))))
+
+    ;; 9-ball rack
+    (let ((r9 (carom::cr-rack-nine-ball)))
+      (check "nine-ball-rack"
+             (and (= (length r9) 10)
+                  (find-ball r9 1)
+                  (find-ball r9 9))))
+
+    ;; 8-ball open table claim
+    (let* ((st (list :mode :eight-ball
+                     :balls (list (list :id 0 :x 0.0d0 :y 0.0d0 :active t)
+                                  (list :id 2 :x 0.5d0 :y 0.0d0 :active t)
+                                  (list :id 8 :x -0.5d0 :y 0.3d0 :active t)
+                                  (list :id 11 :x -0.5d0 :y -0.3d0 :active t))
+                     :turn "p1" :break? nil :groups nil :ball-in-hand nil :phase :playing :winner nil :shot-count 1))
+           (sim (list :ok t :first-hit 2 :pocketed '(2) :cushion-hit-balls '(2) :scratch? nil
+                      :final-balls (list (list :id 0 :x 0.4d0 :y 0.0d0 :active t)
+                                         (list :id 2 :x 1.27d0 :y 0.635d0 :active nil :pocket-id "tr")
+                                         (list :id 8 :x -0.5d0 :y 0.3d0 :active t)
+                                         (list :id 11 :x -0.5d0 :y -0.3d0 :active t))))
+           (next (carom::cr-apply-shot-outcome tbl st sim "p1")))
+      (check "eight-ball-claim-solid"
+             (and (eq (carom::cr-player-group next "p1") :solid)
+                  (eq (carom::cr-player-group next "p2") :stripe)
+                  (equal (getf next :turn) "p1")
+                  (eq (getf next :phase) :playing))))
+
+    ;; 8-ball wrong first hit foul -> ball in hand
+    (let* ((st (list :mode :eight-ball
+                     :balls (list (list :id 0 :x 0.0d0 :y 0.0d0 :active t)
+                                  (list :id 2 :x 0.5d0 :y 0.0d0 :active t)
+                                  (list :id 8 :x -0.5d0 :y 0.3d0 :active t)
+                                  (list :id 11 :x -0.5d0 :y -0.3d0 :active t))
+                     :turn "p1" :break? nil :groups '(("p1" . :solid) ("p2" . :stripe))
+                     :ball-in-hand nil :phase :playing :winner nil :shot-count 2))
+           (sim (list :ok t :first-hit 11 :pocketed nil :cushion-hit-balls '(11) :scratch? nil
+                      :final-balls (getf st :balls)))
+           (next (carom::cr-apply-shot-outcome tbl st sim "p1")))
+      (check "eight-ball-wrong-hit-foul"
+             (and (equal (getf next :turn) "p2")
+                  (eq (getf next :ball-in-hand) :anywhere)
+                  (getf next :last-foul))))
+
+    ;; 8-ball early loss & clean win
+    (let* ((st-early (list :mode :eight-ball
+                           :balls (list (list :id 0 :x 0.0d0 :y 0.0d0 :active t)
+                                        (list :id 2 :x 0.5d0 :y 0.0d0 :active t)
+                                        (list :id 8 :x 0.9d0 :y 0.2d0 :active t))
+                           :turn "p1" :break? nil :groups '(("p1" . :solid) ("p2" . :stripe))
+                           :ball-in-hand nil :phase :playing :winner nil :shot-count 3))
+           (sim-8 (list :ok t :first-hit 8 :pocketed '(8) :cushion-hit-balls nil :scratch? nil
+                        :final-balls (list (list :id 0 :x 0.8d0 :y 0.2d0 :active t)
+                                           (list :id 2 :x 0.5d0 :y 0.0d0 :active t)
+                                           (list :id 8 :x 1.27d0 :y 0.635d0 :active nil))))
+           (res-early (carom::cr-apply-shot-outcome tbl st-early sim-8 "p1"))
+           (st-clear (list :mode :eight-ball
+                           :balls (list (list :id 0 :x 0.0d0 :y 0.0d0 :active t)
+                                        (list :id 8 :x 0.9d0 :y 0.2d0 :active t)
+                                        (list :id 11 :x -0.4d0 :y 0.2d0 :active t))
+                           :turn "p1" :break? nil :groups '(("p1" . :solid) ("p2" . :stripe))
+                           :ball-in-hand nil :phase :playing :winner nil :shot-count 5))
+           (res-win (carom::cr-apply-shot-outcome tbl st-clear sim-8 "p1")))
+      (check "eight-ball-early-loss"
+             (and (eq (getf res-early :phase) :finished)
+                  (equal (getf res-early :winner) "p2")))
+      (check "eight-ball-clean-win"
+             (and (eq (getf res-win :phase) :finished)
+                  (equal (getf res-win :winner) "p1"))))
+
+    ;; 9-ball lowest-hit foul & 9-ball foul respot & legal win
+    (let* ((st9 (list :mode :nine-ball
+                      :balls (list (list :id 0 :x 0.0d0 :y 0.0d0 :active t)
+                                   (list :id 3 :x 0.3d0 :y 0.1d0 :active t)
+                                   (list :id 9 :x 0.8d0 :y 0.2d0 :active t))
+                      :turn "p1" :break? nil :groups nil :ball-in-hand nil :phase :playing :winner nil :shot-count 1))
+           (sim-foul9 (list :ok t :first-hit 9 :pocketed '(9) :cushion-hit-balls nil :scratch? nil
+                            :final-balls (list (list :id 0 :x 0.7d0 :y 0.2d0 :active t)
+                                               (list :id 3 :x 0.3d0 :y 0.1d0 :active t)
+                                               (list :id 9 :x 1.27d0 :y 0.635d0 :active nil))))
+           (res-foul9 (carom::cr-apply-shot-outcome tbl st9 sim-foul9 "p1"))
+           (st9-win (list :mode :nine-ball
+                          :balls (list (list :id 0 :x 0.0d0 :y 0.0d0 :active t)
+                                       (list :id 9 :x 0.8d0 :y 0.2d0 :active t))
+                          :turn "p1" :break? nil :groups nil :ball-in-hand nil :phase :playing :winner nil :shot-count 4))
+           (res-win9 (carom::cr-apply-shot-outcome tbl st9-win sim-foul9 "p1")))
+      (check "nine-ball-foul-respot"
+             (and (eq (getf res-foul9 :phase) :playing)
+                  (equal (getf res-foul9 :turn) "p2")
+                  (eq (getf res-foul9 :ball-in-hand) :anywhere)
+                  (getf (find-ball (getf res-foul9 :balls) 9) :active)))
+      (check "nine-ball-legal-win"
+             (and (eq (getf res-win9 :phase) :finished)
+                  (equal (getf res-win9 :winner) "p1"))))
+
+    ;; Ball-in-hand placement validation & AI shot planner
+    (let ((balls (list (list :id 0 :x -0.635d0 :y 0.0d0 :active t)
+                       (list :id 1 :x 1.15d0 :y 0.53d0 :active t))))
+      (check "ball-in-hand-validation"
+             (and (carom::cr-valid-cue-placement-p tbl balls -0.8d0 0.1d0 :behind-head-string t)
+                  (not (carom::cr-valid-cue-placement-p tbl balls 0.2d0 0.0d0 :behind-head-string t))
+                  (not (carom::cr-valid-cue-placement-p tbl balls 1.15d0 0.53d0))
+                  (not (carom::cr-valid-cue-placement-p tbl balls 2.0d0 0.0d0))))
+      (let* ((st-ai (list :mode :eight-ball :balls balls :turn "p2" :break? nil :groups '(("p2" . :solid)) :ball-in-hand nil :phase :playing :shot-count 1))
+             (plan (carom::cr-plan-ai-shot tbl st-ai "p2"))
+             (sim (carom::simulate-shot tbl balls :direction (getf plan :direction) :speed (getf plan :speed) :spin (getf plan :spin))))
+        (check "ai-shot-planner-sinks-hangar"
+               (and (member 1 (getf sim :pocketed))))))))
+
+(defun test-table-and-avatars ()
+  (let* ((tname (carom::cr-fresh-table-name))
+         (tbl (carom::cr-find-table tname :mode :eight-ball))
+         (s1 (carom::cr-table-join! tbl "visitor-alpha" "p1"))
+         (s2 (carom::cr-table-join! tbl "visitor-beta" "p2"))
+         (s3 (carom::cr-table-join! tbl "visitor-gamma")))
+    (check "table-join-seats"
+           (and (equal s1 "p1")
+                (equal s2 "p2")
+                (eq s3 :taken)))
+
+    ;; Out-of-turn shot rejected, in-turn shot succeeds
+    (let ((bad-shot (carom::cr-table-shoot! tbl "visitor-beta" :direction '(1.0 0.0 0.0) :speed 2.0))
+          (good-shot (carom::cr-table-shoot! tbl "visitor-alpha" :direction '(1.0 0.0 0.0) :speed 3.0)))
+      (check "table-turn-enforcement"
+             (and (not (getf bad-shot :ok))
+                  (getf good-shot :ok)
+                  (>= (getf good-shot :shot-seq) 1))))
+
+    ;; Leave & rejoin
+    (carom::cr-table-leave! tbl "visitor-beta")
+    (let ((s3b (carom::cr-table-join! tbl "visitor-gamma")))
+      (check "table-leave-and-rejoin" (equal s3b "p2")))
+
+    ;; 15-20 Hz avatar pose buffer relay + JSON encoding
+    (carom::cr-table-update-pose!
+     tbl "visitor-alpha"
+     (carom::cr-json-hash "head" #(0.1 1.55 1.1 0 0 0 1)
+                          "leftHand" #(-0.15 0.9 0.3 0 0 0 1)
+                          "rightHand" #(0.2 0.9 0.7 0 0 0 1)
+                          "aiming" t
+                          "cueOrigin" #(-0.635 0.8 0.0)
+                          "cueDir" #(1.0 0.0 0.0)
+                          "timestamp" 1234.5)
+     :name "Alpha" :seat "p1")
+    (carom::cr-table-update-pose!
+     tbl "visitor-gamma"
+     (carom::cr-json-hash "head" #(0.5 1.5 -1.1 0 1 0 0)
+                          "aiming" yason:false
+                          "timestamp" 1234.6)
+     :name "Gamma" :seat "p2")
+    (let* ((for-gamma (carom::cr-table-poses-json tbl "visitor-gamma"))
+           (st-json (carom::cr-table-state-json tbl :visitor-id "visitor-alpha"))
+           (encoded (with-output-to-string (s) (yason:encode st-json s))))
+      (check "avatar-pose-relay"
+             (and (= (length for-gamma) 1)
+                  (equal (gethash "playerId" (aref for-gamma 0)) "visitor-alpha")
+                  (eq (gethash "aiming" (aref for-gamma 0)) t)
+                  (> (length encoded) 200))))))
+
+(defun run-all ()
+  (setf *pass* 0 *fail* 0 *failures* nil)
+  (test-physics)
+  (test-rules)
+  (test-table-and-avatars)
+  (let ((res (list :ok (zerop *fail*)
+                   :passed *pass*
+                   :failed *fail*
+                   :total (+ *pass* *fail*)
+                   :failures (nreverse *failures*))))
+    (format t "~&Carom tests: ~d of ~d passed (~d failed)~%" *pass* (+ *pass* *fail*) *fail*)
+    (when *failures*
+      (format t "  Failures: ~s~%" (getf res :failures)))
+    res))

@@ -1,0 +1,99 @@
+# Copyright (C) 2026 Genworks International
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU Affero General Public License as
+# published by the Free Software Foundation, either version 3 of the
+# License, or (at your option) any later version.  Distributed WITHOUT
+# ANY WARRANTY; see <https://www.gnu.org/licenses/agpl-3.0.html>.
+
+# GitLab CI for genworks/carom (deploying to billiards.gen.works).
+
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
+stages:
+  - cold-load
+  - deploy
+
+variables:
+  GIT_DEPTH: "1"
+  DEMOS_REF: "3b4d5acfbb14ecf12de2dbcdead43627553c393a"
+  MONOCLE_REF: "1723fd9377d9ac7a6f15498b4e925a4b413f1f96"
+
+.fetch-lab: &fetch-lab
+  - rm -rf /tmp/carom && cp -r "$CI_PROJECT_DIR" /tmp/carom
+  - rm -rf /tmp/demos && mkdir /tmp/demos
+  - >-
+    curl -fsSL "https://github.com/genworks/demos/archive/$DEMOS_REF.tar.gz"
+    | tar xz --strip-components=1 -C /tmp/demos
+  - rm -rf /tmp/monocle && mkdir /tmp/monocle
+  - >-
+    curl -fsSL "https://gitlab.common-lisp.net/clo/monocle/-/archive/$MONOCLE_REF/monocle-$MONOCLE_REF.tar.gz"
+    | tar xz --strip-components=1 -C /tmp/monocle
+
+cold-load:
+  stage: cold-load
+  image: genworks/gendl:devo-ccl
+  tags:
+    - amd64-docker
+  script:
+    - *fetch-lab
+    - cd /opt/gendl
+    - >-
+      CAROM_DIR=/tmp/carom DEMOS_DIR=/tmp/demos MONOCLE_DIR=/tmp/monocle
+      ./gdl/program/gdl-ccl -n -b --load /tmp/carom/ci/cold-load.lisp
+
+.deploy: &deploy
+  stage: deploy
+  image: genworks/gendl:devo-ccl
+  tags:
+    - amd64-docker
+  needs: ["cold-load"]
+  variables:
+    GIT_DEPTH: "1"
+    PL_DEPLOY_CONF: /tmp/pl/cli.conf
+    PL_BLURB: "Regulation 9-foot billiards in 2D, 3D WebGL2, and WebXR with multiplayer avatars, built in Common Lisp on Gendl."
+  script:
+    - *fetch-lab
+    - cd /opt/gendl
+    - >-
+      ./gdl/program/gdl-ccl -n -b --load /tmp/carom/build/handover.lisp
+      --eval "(carom-build:write-handover \"/tmp/carom.lisp\" :commit \"$CI_COMMIT_SHA\")"
+      --eval "(uiop:quit 0)"
+    - test -s /tmp/carom.lisp
+    - >-
+      cp /tmp/carom.lisp "$CI_PROJECT_DIR/carom.lisp"
+      || echo "no artifact kept (the project directory is not this user's to write)"
+    - rm -rf /tmp/pl && mkdir -m 700 /tmp/pl
+    - install -m 600 "$PL_DEPLOY_TOKEN" /tmp/pl/deploy.token
+    - >-
+      printf 'front = %s\ntoken-file = /tmp/pl/deploy.token\nwait = 180\n' "$PL_FRONT" > /tmp/pl/cli.conf
+    - >-
+      PL_TITLE=Carom;
+      [ "$CI_ENVIRONMENT_NAME" = billiards ] || PL_TITLE="Carom (${CI_ENVIRONMENT_NAME#billiards-})"
+    - >-
+      bash /tmp/demos/prompt-lab/cli/pl-deploy /tmp/carom.lisp --name "$CI_ENVIRONMENT_NAME" --open
+      --title "$PL_TITLE" --blurb "$PL_BLURB"
+  artifacts:
+    paths:
+      - carom.lisp
+    when: on_success
+
+deploy-devo:
+  <<: *deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == "devo"
+  environment:
+    name: billiards-devo
+    url: https://billiards-devo.gen.works
+
+deploy-main:
+  <<: *deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == "main"
+  environment:
+    name: billiards
+    url: https://billiards.gen.works

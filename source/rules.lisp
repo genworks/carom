@@ -277,6 +277,23 @@ and 15 object balls racked at foot spot (+0.635, 0)."
                     :shot-count shot-count
                     :last-foul nil
                     :status-text "8-ball pocketed on break and re-spotted. Table open!")))
+           ;; 8-ball pocketed on the break with a scratch: not a loss of game.  The 8 is
+           ;; re-spotted and the opponent takes ball in hand behind the head string.
+           ((and break? eight-pocketed?)
+            (let ((re-balls (cr-ensure-cue-ball-active table (cr-respot-ball table next-balls 8)
+                                                       :behind-head-string t)))
+              (list :mode :eight-ball
+                    :balls re-balls
+                    :turn other
+                    :break? nil
+                    :groups nil
+                    :ball-in-hand :behind-head-string
+                    :phase :playing
+                    :winner nil
+                    :shot-count shot-count
+                    :last-foul "Scratch on the break"
+                    :status-text (format nil "Scratch on the break; the 8-ball is re-spotted. ~a has ball in hand behind the head string."
+                                         (if (equal other "p1") "Player 1" "Player 2")))))
            ;; 8-ball pocketed after break (or on break scratch)
            (eight-pocketed?
             (let* ((won? (and (not break?) shooting-eight? (null foul-reason)))

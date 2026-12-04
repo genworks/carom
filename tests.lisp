@@ -244,6 +244,26 @@
              (and (eq (getf res-win9 :phase) :finished)
                   (equal (getf res-win9 :winner) "p1"))))
 
+    ;; Rail rule: a cushion the cue ball struck BEFORE its first contact does not count.
+    ;; The cue banks off the top rail, then rolls softly into the 1, and nothing reaches a
+    ;; rail afterwards: a foul.
+    (let* ((balls (list (list :id 0 :x -0.6d0 :y 0.45d0 :active t)
+                        (list :id 1 :x -0.48d0 :y 0.30d0 :active t)
+                        (list :id 9 :x 0.9d0 :y -0.4d0 :active t)))
+           (sim (carom::simulate-shot tbl balls :direction '(0.2d0 1.0d0 0.0d0) :speed 0.5d0 :spin '(0.0 0.0)))
+           (st (list :mode :eight-ball :balls balls :turn "p1" :break? nil
+                     :groups '(("p1" . :solid) ("p2" . :stripe))
+                     :ball-in-hand nil :phase :playing :winner nil :shot-count 4))
+           (next (carom::cr-apply-shot-outcome tbl st sim "p1")))
+      (check "rail-before-contact-does-not-count"
+             (and (eql (getf sim :first-hit) 1)
+                  (null (getf sim :pocketed))
+                  (member 0 (getf sim :cushion-hit-balls))
+                  (null (getf sim :cushion-after-contact-balls))
+                  (equal (getf next :turn) "p2")
+                  (eq (getf next :ball-in-hand) :anywhere)
+                  (search "rail" (or (getf next :last-foul) "")))))
+
     ;; Ball-in-hand placement validation & AI shot planner
     (let ((balls (list (list :id 0 :x -0.635d0 :y 0.0d0 :active t)
                        (list :id 1 :x 1.15d0 :y 0.53d0 :active t))))

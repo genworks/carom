@@ -218,7 +218,10 @@ and 15 object balls racked at foot spot (+0.635, 0)."
          (next-balls (copy-tree (getf sim-result :final-balls)))
          (first-hit (getf sim-result :first-hit))
          (pocketed (getf sim-result :pocketed))
-         (cushion-balls (getf sim-result :cushion-hit-balls))
+         ;; The rail rule asks for a cushion AFTER the cue ball's first contact; a sim result
+         ;; made without that key (a hand-built one) falls back to every cushion hit.
+         (cushion-balls (getf sim-result :cushion-after-contact-balls
+                              (getf sim-result :cushion-hit-balls)))
          (scratch? (getf sim-result :scratch?))
          (break? (getf prev-state :break?))
          (groups (getf prev-state :groups))

@@ -42,7 +42,7 @@ recessed drop circles, ball radius, cushion restitution, and friction coefficien
    (corner-r *cr-corner-pocket-radius*)
    (side-r *cr-side-pocket-radius*)
    (corner-mouth-setback 0.082d0)
-   (side-mouth-half 0.062d0)
+   (side-mouth-half 0.0645d0)
    (cushion-restitution 0.78d0)
    (ball-restitution 0.95d0)
    (sliding-friction 0.20d0)
@@ -164,9 +164,14 @@ double, so a single-float such as 0.102 went out as 0.10199999809265137."
                       :active (cr-sim-ball-active b)
                       :pocket-id (cr-sim-ball-pocket-id b))))
 
-(defun cr-make-pockets (hl hw cr sr &optional (d-c 0.082d0) (d-s 0.062d0))
-  "Build the 6 pocket descriptors with jaw segments and recessed drop circles."
-  (let ((corners `(("tl" -1.0d0  1.0d0)
+(defun cr-make-pockets (hl hw cr sr &optional (d-c 0.082d0) (d-s 0.0645d0))
+  "Build the 6 pocket descriptors with jaw segments and recessed drop circles.
+Corner and side drop-circle offsets/radii and inner throat jaw points scale
+proportionally from CR (baseline 0.058 m) and SR (baseline 0.052 m) alongside
+the mouth half-spans D-C and D-S (default side mouth 0.129 m = 5.08 in)."
+  (let ((c-scale (/ (cr-df cr) 0.058d0))
+        (s-scale (/ (cr-df sr) 0.052d0))
+        (corners `(("tl" -1.0d0  1.0d0)
                    ("tr"  1.0d0  1.0d0)
                    ("bl" -1.0d0 -1.0d0)
                    ("br"  1.0d0 -1.0d0)))
@@ -179,13 +184,13 @@ double, so a single-float such as 0.102 went out as 0.10199999809265137."
                          :y (* sy hw)
                          :r cr
                          :kind :corner
-                         :drop-x (* sx (+ hl 0.012d0))
-                         :drop-y (* sy (+ hw 0.012d0))
-                         :drop-r 0.048d0
+                         :drop-x (* sx (+ hl (* 0.012d0 c-scale)))
+                         :drop-y (* sy (+ hw (* 0.012d0 c-scale)))
+                         :drop-r (* 0.048d0 c-scale)
                          :jaw-1 (list (* sx (- hl d-c)) (* sy hw)
-                                      (* sx (- hl 0.015d0)) (* sy (+ hw 0.055d0)))
+                                      (* sx (- hl (* 0.015d0 c-scale))) (* sy (+ hw (* 0.055d0 c-scale))))
                          :jaw-2 (list (* sx hl) (* sy (- hw d-c))
-                                      (* sx (+ hl 0.055d0)) (* sy (- hw 0.015d0)))))
+                                      (* sx (+ hl (* 0.055d0 c-scale))) (* sy (- hw (* 0.015d0 c-scale))))))
      (loop for (id sy) in sides
            collect (list :id id
                          :x 0.0d0
@@ -193,12 +198,12 @@ double, so a single-float such as 0.102 went out as 0.10199999809265137."
                          :r sr
                          :kind :side
                          :drop-x 0.0d0
-                         :drop-y (* sy (+ hw 0.022d0))
-                         :drop-r 0.045d0
+                         :drop-y (* sy (+ hw (* 0.022d0 s-scale)))
+                         :drop-r (* 0.045d0 s-scale)
                          :jaw-1 (list (- d-s) (* sy hw)
-                                      -0.044d0 (* sy (+ hw 0.058d0)))
+                                      (* -0.044d0 s-scale) (* sy (+ hw (* 0.058d0 s-scale))))
                          :jaw-2 (list d-s (* sy hw)
-                                      0.044d0 (* sy (+ hw 0.058d0))))))))
+                                      (* 0.044d0 s-scale) (* sy (+ hw (* 0.058d0 s-scale)))))))))
 
 (defun cr-in-pocket-mouth-p (x y pockets)
   "True when (X, Y) lies inside any pocket's recessed drop circle."
@@ -229,7 +234,8 @@ has struck an object ball)."
              (vt (+ (* vx tx) (* vy ty)))
              (new-vn (* impact rest-c))
              (jn (- new-vn vn))
-             ;; Cushion nose contacts ball slightly above center (0.25 R)
+             ;; Cushion nose contacts ball slightly above center (0.25 R).
+             ;; Uses R as horizontal lever arm vs sqrt(R^2 - h^2) and decouples jt from normal-impulse slip (second-order).
              (hc (* 0.25d0 r))
              (v-rel-t (- vt (* r wz) (* hc (+ (* wx nx) (* wy ny)))))
              (denom (+ 1.0d0 (* 2.5d0 (+ 1.0d0 (/ (* hc hc) (* r r))))))
@@ -363,6 +369,7 @@ Returns T while the ball is still in motion."
                      wy (/ vx r))))))
       (t
        (setf vx 0.0d0 vy 0.0d0 wx 0.0d0 wy 0.0d0)))
+    ;; Exponential vertical spin decay (tuned simplification of Coulomb cloth drilling torque)
     (let ((new-wz (* wz (max 0.0d0 (- 1.0d0 (* spin-fric dt))))))
       (setf wz (if (< (abs new-wz) 0.05d0) 0.0d0 new-wz)))
     (setf (cr-sim-ball-vx b) vx

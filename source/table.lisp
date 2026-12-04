@@ -349,9 +349,10 @@ Returns (:ok t) or (:ok nil :error text)."
    "keyframes" (coerce (or (getf sim-res :keyframes) nil) 'vector)
    "events" (coerce (mapcar #'cr-event-to-json (or (getf sim-res :events) nil)) 'vector)))
 
-(defun cr-table-shoot! (tbl shooter-or-visitor &key cue-origin direction speed spin)
+(defun cr-table-shoot! (tbl shooter-or-visitor &key cue-origin direction speed spin expect-seq)
   "Execute an authoritative shot on TBL for SHOOTER-OR-VISITOR ('p1', 'p2', or visitor key).
-Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
+Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...).
+With EXPECT-SEQ, the shot is taken only while the table's shot-seq is still that number."
   (let* ((direction (append (cr-num-list direction 2 '(1.0d0 0.0d0) -10.0d0 10.0d0) (list 0.0d0)))
          (speed (cr-num speed 2.0d0 0.05d0 12.0d0))
          (spin (cr-num-list spin 2 '(0.0d0 0.0d0) -1.0d0 1.0d0))
@@ -363,7 +364,9 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
                   (seat (or (cr-seat-of-unlocked tbl shooter-or-visitor)
                             (when (member shooter-or-visitor '("p1" "p2") :test #'equal)
                               shooter-or-visitor))))
-             (cond ((not (eq (getf st :phase) :playing))
+             (cond ((and expect-seq (not (eql expect-seq (the-object tbl shot-seq))))
+                    (list :ok nil :stale t :error "The table has moved on since this shot was planned."))
+                   ((not (eq (getf st :phase) :playing))
                     (list :ok nil :error "Game is finished. Rack a new game to play."))
                    ((and (not (eq mode :practice)) (not seat))
                     (list :ok nil :error "Join a seat to shoot."))
@@ -392,16 +395,22 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
       (cr-notify-watchers! tbl))
     res))
 
-(defun cr-table-maybe-ai-shot! (tbl)
-  "If it is currently a computer seat's turn on TBL, plan and execute its shot."
+(defun cr-table-maybe-ai-shot! (tbl &key expect-seq)
+  "If it is currently a computer seat's turn on TBL, plan and execute its shot.
+Every browser at the table asks for the computer's turn when its replay of the last shot
+ends, so the asks race; with EXPECT-SEQ (the shot-seq the asker has seen) only the first
+ask for a given position plays, and the shot is taken only if the table has not moved on
+between planning and shooting."
   (let ((plan-info
          (bt:with-lock-held ((the-object tbl tbl-lock))
            (let* ((st (the-object tbl game-state))
+                  (seq (the-object tbl shot-seq))
                   (turn (getf st :turn))
                   (comp? (if (equal turn "p1")
                              (the-object tbl p1-computer?)
                              (the-object tbl p2-computer?))))
-             (when (and (eq (getf st :phase) :playing) comp?)
+             (when (and (eq (getf st :phase) :playing) comp?
+                        (or (null expect-seq) (eql expect-seq seq)))
                (let ((plan (cr-plan-ai-shot (the-object tbl billiard) st turn)))
                  (when (getf plan :place-cue)
                    (multiple-value-bind (new-balls ok?)
@@ -414,14 +423,15 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
                        (let ((next (copy-list st)))
                          (setf (getf next :balls) new-balls)
                          (the-object tbl (set-slot! :game-state next))))))
-                 (list turn plan)))))))
+                 (list turn plan seq)))))))
     (if plan-info
-        (destructuring-bind (turn plan) plan-info
+        (destructuring-bind (turn plan seq) plan-info
           (cr-table-shoot! tbl turn
                            :cue-origin (getf plan :cue-origin)
                            :direction (getf plan :direction)
                            :speed (getf plan :speed)
-                           :spin (getf plan :spin)))
+                           :spin (getf plan :spin)
+                           :expect-seq seq))
         (list :ok nil :skipped t))))
 
 (defun cr-sanitize-vec (v len default)

@@ -8,9 +8,9 @@ WebXR Billiards & Multiplayer Avatars for **The Games Room**, built in Common Li
   - Regulation 9-foot (2.54 m × 1.27 m) 2:1 slate `billiard-table` with 6 pocket bounding circles (`0.058 m` corner, `0.052 m` side), `0.0285 m` balls, cushion restitution, and sliding/rolling friction.
   - Deterministic sub-stepped 2D solver accepting `(:action :shoot :player-id ... :cue-origin ... :direction ... :speed ... :spin ...)` with normalized `[-1, 1]` follow, draw, and English tip offset, outputting compact trajectory keyframes and positional audio events.
   - **8-Ball**, **9-Ball**, **Solo Practice**, ball-in-hand placement, and a computer AI shot planner.
-- **Multiplayer Room & 15–20 Hz Avatar Relay (`source/table.lisp`):**
+- **Multiplayer Room & Avatar Relay (`source/table.lisp`):**
   - Thread-safe shared table registry, seat management, and `gdlAction` JSON endpoints.
-  - 15–20 Hz table-relative avatar pose buffer (`head`, `leftHand`, `rightHand`, `aiming`, `cueOrigin`, `cueDir`, `timestamp`) with same-origin AJAX/poll transport and optional WebSocket upgrade.
+  - Table-relative avatar pose buffer (`head`, `leftHand`, `rightHand`, `aiming`, `cueOrigin`, `cueDir`, `timestamp`) over same-origin `gdlAction` requests: about 18 Hz while the 3D view is up or another player's avatar is live, 2 Hz otherwise.
 - **Zero-CDN 2D / 3D WebGL2 / WebXR Client (`source/client-js.lisp`, `source/page.lisp`, `source/app.lisp`):**
   - **2D Top-Down Canvas:** aim raycast, phantom ghost cue ball, pull-back stroke or slider + button, English tip selector, and ball-in-hand placement.
   - **3D Orbit WebGL2:** self-contained WebGL2 renderer with walnut/brass rails, tournament green baize, procedural 16-ball textures, rolling physics, orbit/zoom, and cursor raycast aiming.
@@ -19,28 +19,42 @@ WebXR Billiards & Multiplayer Avatars for **The Games Room**, built in Common Li
 
 ## Loading Locally
 
-In a Gendl Lisp image with `:prompt-lab` available:
+In a Gendl Lisp image with `:prompt-lab` available, from the checkout's own directory:
 
 ```lisp
-(load "/projects/gw/carom/load.lisp")
+(load "load.lisp")
 ```
+
+This compiles and loads the codebase in `source/` and publishes the application at `/carom`.
 
 Run the automated test suite:
 
 ```lisp
-(load "/projects/gw/carom/tests.lisp")
+(load "tests.lisp")
 (carom-tests:run-all)
 ```
+
+`ci/cold-load.lisp` runs the same suite on a cold Gendl image, as the pipeline does.
 
 Build and verify the Prompt Lab handover file:
 
 ```lisp
-(load "/projects/gw/carom/build/handover.lisp")
+(load "build/handover.lisp")
 (carom-build:write-handover "/tmp/carom-handover.lisp")
-(load "/projects/gw/carom/admit.lisp")
+(load "admit.lisp")
 (carom-admit:check "/tmp/carom-handover.lisp")
+;; => (:ADMITTED T :WARNINGS NIL)
+```
+
+## Regenerating the ASDF System File
+
+Never hand-edit `carom.asd`. Update the `.sexp` metadata files and regenerate via:
+
+```lisp
+(gdl:cl-lite "./" :create-asd-file? t)
 ```
 
 ## License
 
-GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`).
+Copyright (c) 2026 Genworks International.
+Licensed under the GNU Affero General Public License v3.0 or later (`AGPL-3.0-or-later`). See [LICENSE](LICENSE).

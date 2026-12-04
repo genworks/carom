@@ -1,7 +1,16 @@
+# cl-lite's compiled files (bin/source/ beside source/)
+bin/
 *.fasl
 *.lx64fsl
+*.dx64fsl
+*.sx64fsl
 *.x86fsl
 *.dfsl
 *.ufsl
-carom.lisp
+system-index.txt
+# the single deployable file is a build product (build/handover.lisp)
+/carom.lisp
 /tmp/
+*~
+.#*
+**/#*#

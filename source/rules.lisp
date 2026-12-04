@@ -44,7 +44,7 @@ and 15 object balls racked at foot spot (+0.635, 0)."
          (row-dx (* d (sqrt 0.75d0)))
          (apex-x 0.635d0)
          ;; Classic balanced triangle ordering: 1 at apex, 8 at row-3 center,
-         ;; back corners one solid (2) and one stripe (15).
+         ;; back corners one stripe (15) and one solid (7).
          (ids '(1
                 9 3
                 10 8 4

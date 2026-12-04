@@ -38,6 +38,10 @@
 </svg>"
   "Crisp inline SVG emblem for the Carom landing banner.")
 
+(defparameter *cr-favicon-data-uri*
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230f4d2e'/%3E%3Crect x='2' y='2' width='60' height='60' rx='12' fill='none' stroke='%231b6b42' stroke-width='2'/%3E%3Ccircle cx='32' cy='32' r='24' fill='%23111317'/%3E%3Cpath d='M16 24A18 18 0 0 1 29 12' fill='none' stroke='%23ffffff' stroke-width='3' stroke-linecap='round' opacity='0.32'/%3E%3Ccircle cx='32' cy='33' r='12.5' fill='%23fbfaf7'/%3E%3Ccircle cx='32' cy='28.8' r='3.9' fill='none' stroke='%23111317' stroke-width='2.6'/%3E%3Ccircle cx='32' cy='36.8' r='4.6' fill='none' stroke='%23111317' stroke-width='2.6'/%3E%3C/svg%3E"
+  "Inline SVG favicon data URI for Carom.")
+
 (defparameter *cr-css*
   "
 .cr-wrap{max-width:1180px;margin:0 auto;padding:10px 12px 28px;box-sizing:border-box;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#1f2937;background:#faf7f2}

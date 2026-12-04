@@ -416,10 +416,16 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
           (ts (let ((tv (gethash "timestamp" pose-ht)))
                 (if (numberp tv) (cr-df tv) 0.0d0))))
       (bt:with-lock-held ((the-object tbl tbl-lock))
-        (let ((poses (the-object tbl poses))
-              (stale nil))
+        (let* ((poses (the-object tbl poses))
+               (stale nil)
+               (old (gethash player-id poses))
+               ;; The id other viewers see: opaque, never the visitor's key, which is
+               ;; what seats a visitor and must stay with its owner.
+               (avatar-id (or (getf old :avatar-id)
+                              (format nil "av-~36r" (random (expt 36 10))))))
           (setf (gethash player-id poses)
                 (list :player-id player-id
+                      :avatar-id avatar-id
                       :seat (or seat (cr-seat-of-unlocked tbl player-id))
                       :name (or name (cr-holder-name player-id nil "Player"))
                       :head head
@@ -447,7 +453,7 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
                    (when (and (not (equal k exclude-id))
                               (<= (- now (or (getf v :updated-at) 0.0d0)) *cr-pose-ttl-seconds*))
                      (push (cr-json-hash
-                            "playerId" (getf v :player-id)
+                            "playerId" (getf v :avatar-id)
                             "seat" (or (getf v :seat) :null)
                             "name" (or (getf v :name) "Player")
                             "head" (getf v :head)

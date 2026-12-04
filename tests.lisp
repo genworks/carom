@@ -282,9 +282,19 @@
            (encoded (with-output-to-string (s) (yason:encode st-json s))))
       (check "avatar-pose-relay"
              (and (= (length for-gamma) 1)
-                  (equal (gethash "playerId" (aref for-gamma 0)) "visitor-alpha")
+                  (stringp (gethash "playerId" (aref for-gamma 0)))
                   (eq (gethash "aiming" (aref for-gamma 0)) t)
-                  (> (length encoded) 200))))))
+                  (> (length encoded) 200)))
+      ;; The relay must not hand other viewers a visitor's key (the key seats its holder),
+      ;; and the avatar's id must stay the same from one pose to the next.
+      (carom::cr-table-update-pose! tbl "visitor-alpha" (carom::cr-json-hash "timestamp" 1300.0) :name "Alpha" :seat "p1")
+      (let ((again (carom::cr-table-poses-json tbl "visitor-gamma"))
+            (encoded-poses (with-output-to-string (s) (yason:encode (carom::cr-table-poses-json tbl) s))))
+        (check "avatar-relay-hides-visitor-keys"
+               (and (not (search "visitor-alpha" encoded-poses))
+                    (not (search "visitor-gamma" encoded-poses))
+                    (equal (gethash "playerId" (aref again 0))
+                           (gethash "playerId" (aref for-gamma 0)))))))))
 
 (defun test-seat-security ()
   ;; A visitor whose key is "computer" must not hold the computer's seat.

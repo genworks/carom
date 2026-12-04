@@ -18,6 +18,8 @@ and WebXR multiplayer tables over Gendl and Prompt Lab."
    :author "Genworks International")
   :input-slots
   ((title "Carom — The Games Room Billiards")
+   (favicon-type "image/svg+xml")
+   (favicon-path *cr-favicon-data-uri*)
    (objects nil)
    (datastar-actions '(:api-state :api-shoot :api-place-ball :api-pose :api-ai-step :api-new-game)))
   :computed-slots

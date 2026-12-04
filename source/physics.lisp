@@ -100,12 +100,14 @@ a list or vector (a string is not one) of at least N elements."
       default))
 
 (defun cr-round4 (x)
-  "Round number X to 4 decimal places as a single-float for compact JSON keyframes."
-  (coerce (/ (fround (* (cr-df x) 10000.0d0)) 10000.0d0) 'single-float))
+  "Round number X to 4 decimal places for compact JSON keyframes.
+The result stays a double-float: the JSON writer prints every float as a
+double, so a single-float such as 0.102 went out as 0.10199999809265137."
+  (/ (fround (* (cr-df x) 10000.0d0)) 10000.0d0))
 
 (defun cr-round3 (x)
-  "Round number X to 3 decimal places as a single-float."
-  (coerce (/ (fround (* (cr-df x) 1000.0d0)) 1000.0d0) 'single-float))
+  "Round number X to 3 decimal places, as a double-float (see cr-round4)."
+  (/ (fround (* (cr-df x) 1000.0d0)) 1000.0d0))
 
 (defun cr-clamp (val lo hi)
   (max lo (min hi val)))

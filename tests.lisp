@@ -441,6 +441,29 @@
                                             :expect-seq (1- (the-object tbl carom::shot-seq)))))
              (and (not (getf r :ok)) (getf r :stale))))))
 
+(defun max-fraction-digits (text)
+  "The longest run of digits after a decimal point in TEXT."
+  (let ((best 0) (run nil))
+    (loop for ch across text
+          do (cond ((char= ch #\.) (setf run 0))
+                   ((and run (digit-char-p ch)) (incf run) (setf best (max best run)))
+                   (t (setf run nil))))
+    best))
+
+(defun test-shot-payload ()
+  ;; A hard break is the biggest replay a player downloads.  Keyframe
+  ;; numbers go out with at most four decimals (single-floats once printed
+  ;; as 0.10199999809265137), which keeps the break under 120 KB.
+  (let* ((tbl (make-object 'carom::billiard-table))
+         (sim (carom::simulate-shot tbl (carom::cr-rack-balls :eight-ball)
+                                    :direction '(1.0d0 0.01d0 0.0d0) :speed 9.0d0 :spin '(0.0 0.0)))
+         (shot (carom::cr-shot-to-json 1 "p1" sim :speed 9.0 :direction '(1.0 0.01 0.0)))
+         (all (with-output-to-string (s) (yason:encode shot s)))
+         (frames (with-output-to-string (s) (yason:encode (gethash "keyframes" shot) s))))
+    (check "break-payload-compact"
+           (and (< (length all) 120000)
+                (<= (max-fraction-digits frames) 4)))))
+
 (defun run-all ()
   (setf *pass* 0 *fail* 0 *failures* nil)
   (test-physics)
@@ -450,6 +473,7 @@
   (test-input-hardening)
   (test-table-registry-cap)
   (test-ai-step-once)
+  (test-shot-payload)
   (let ((res (list :ok (zerop *fail*)
                    :passed *pass*
                    :failed *fail*

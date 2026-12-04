@@ -83,14 +83,15 @@
               (setf (gethash visitor *cr-names*) trimmed)
               t)))))))
 
-(defun cr-holder-name (holder &optional computer? default-label)
+(defun cr-holder-name (holder &optional computer? (empty-label "Open") (unnamed-label "Player"))
+  "Display name for a seat's HOLDER: EMPTY-LABEL when nobody holds it, the
+visitor's chosen name, or UNNAMED-LABEL for a player who gave none."
   (cond (computer? "Computer")
-        ((null holder) (or default-label "Open"))
+        ((null holder) empty-label)
         ((eq holder :computer) "Computer")
-        ((not (stringp holder)) (or default-label "Player"))
+        ((not (stringp holder)) unnamed-label)
         (t (or (bt:with-lock-held (*cr-names-lock*) (gethash holder *cr-names*))
-               default-label
-               "Player"))))
+               unnamed-label))))
 
 (defun cr-mono-seconds ()
   "Monotonic-ish wall seconds as double-float."
@@ -565,10 +566,10 @@ between planning and shooting."
        "seats" (cr-json-hash
                   "p1" (cr-json-hash "occupied" (cr-bool p1)
                                        "computer" (cr-bool p1c)
-                                       "name" (cr-holder-name p1 p1c "Seat 1"))
+                                       "name" (cr-holder-name p1 p1c "Open" "Player 1"))
                   "p2" (cr-json-hash "occupied" (cr-bool p2)
                                        "computer" (cr-bool p2c)
-                                       "name" (cr-holder-name p2 p2c "Open")))
+                                       "name" (cr-holder-name p2 p2c "Open" "Player 2")))
        "dimensions" (cr-json-hash
                        "length" (the-object b length)
                        "width" (the-object b width)

@@ -8,8 +8,8 @@
 
 ;;; tests.lisp -- automated test suite for Carom.
 ;;;
-;;;   (load "/projects/gw/carom/load.lisp")
-;;;   (load "/projects/gw/carom/tests.lisp")
+;;;   (load "load.lisp")                ; from the checkout's own directory
+;;;   (load "tests.lisp")
 ;;;   (carom-tests:run-all)
 
 (in-package :cl-user)

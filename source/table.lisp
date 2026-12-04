@@ -86,7 +86,8 @@
 (defun cr-holder-name (holder &optional computer? default-label)
   (cond (computer? "Computer")
         ((null holder) (or default-label "Open"))
-        ((string= holder "computer") "Computer")
+        ((eq holder :computer) "Computer")
+        ((not (stringp holder)) (or default-label "Player"))
         (t (or (bt:with-lock-held (*cr-names-lock*) (gethash holder *cr-names*))
                default-label
                "Player"))))
@@ -168,7 +169,7 @@ shot history/keyframes, and 15-20 Hz multiplayer avatar pose buffer."
     (values humans (length tables))))
 
 (defun cr-seat-of-unlocked (tbl visitor)
-  (when visitor
+  (when (stringp visitor)
     (cond ((equal visitor (the-object tbl p1-holder)) "p1")
           ((equal visitor (the-object tbl p2-holder)) "p2")
           (t nil))))
@@ -221,16 +222,17 @@ shot history/keyframes, and 15-20 Hz multiplayer avatar pose buffer."
     (cr-notify-watchers! tbl)))
 
 (defun cr-table-seat-computer! (tbl &optional (seat "p2"))
-  "Seat computer opponent in SEAT ('p1' or 'p2')."
+  "Seat computer opponent in SEAT ('p1' or 'p2').  The seat's holder is the keyword
+:COMPUTER, which no visitor key (a string) can equal, so no visitor can claim it."
   (bt:with-lock-held ((the-object tbl tbl-lock))
     (the-object tbl (set-slot! :last-active (get-universal-time)))
     (if (equal seat "p1")
         (progn
-          (the-object tbl (set-slot! :p1-holder "computer"))
+          (the-object tbl (set-slot! :p1-holder :computer))
           (the-object tbl (set-slot! :p1-computer? t))
           "p1")
         (progn
-          (the-object tbl (set-slot! :p2-holder "computer"))
+          (the-object tbl (set-slot! :p2-holder :computer))
           (the-object tbl (set-slot! :p2-computer? t))
           "p2"))))
 

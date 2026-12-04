@@ -286,11 +286,27 @@
                   (eq (gethash "aiming" (aref for-gamma 0)) t)
                   (> (length encoded) 200))))))
 
+(defun test-seat-security ()
+  ;; A visitor whose key is "computer" must not hold the computer's seat.
+  (let ((tbl (carom::cr-find-table (carom::cr-fresh-table-name) :mode :eight-ball)))
+    (carom::cr-table-join! tbl "visitor-human" "p1")
+    (carom::cr-table-seat-computer! tbl "p2")
+    (check "computer-seat-not-claimable-by-key"
+           (and (equal (carom::cr-table-seat-of tbl "visitor-human") "p1")
+                (null (carom::cr-table-seat-of tbl "computer"))
+                (equal (carom::cr-holder-name (the-object tbl carom::p2-holder)
+                                              (the-object tbl carom::p2-computer?))
+                       "Computer")))
+    (carom::cr-table-leave! tbl "computer")
+    (check "computer-seat-not-vacated-by-key"
+           (the-object tbl carom::p2-computer?))))
+
 (defun run-all ()
   (setf *pass* 0 *fail* 0 *failures* nil)
   (test-physics)
   (test-rules)
   (test-table-and-avatars)
+  (test-seat-security)
   (let ((res (list :ok (zerop *fail*)
                    :passed *pass*
                    :failed *fail*

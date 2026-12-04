@@ -412,6 +412,35 @@
                       (carom::cr-lookup-table "cap-one")
                       (= (hash-table-count carom::*cr-tables*) 3))))))))
 
+(defun test-ai-step-once ()
+  ;; Two browsers at a vs-computer table both ask for the computer's turn after the same
+  ;; shot: only the first ask plays.
+  (let ((tbl (carom::cr-find-table (carom::cr-fresh-table-name) :mode :eight-ball)))
+    (carom::cr-table-join! tbl "visitor-ai-human" "p1")
+    (carom::cr-table-seat-computer! tbl "p2")
+    (let ((st (copy-list (the-object tbl carom::game-state))))
+      (setf (getf st :turn) "p2" (getf st :break? ) nil (getf st :ball-in-hand) nil (getf st :shot-count) 1)
+      (the-object tbl (set-slot! :game-state st)))
+    (let* ((seen (the-object tbl carom::shot-seq))
+           (first-ask (carom::cr-table-maybe-ai-shot! tbl :expect-seq seen))
+           (seq-after-first (the-object tbl carom::shot-seq))
+           (second-ask (progn
+                         ;; still the computer's turn (as after a ball it pocketed)
+                         (let ((st (copy-list (the-object tbl carom::game-state))))
+                           (setf (getf st :turn) "p2" (getf st :phase) :playing)
+                           (the-object tbl (set-slot! :game-state st)))
+                         (carom::cr-table-maybe-ai-shot! tbl :expect-seq seen))))
+      (check "ai-step-plays-once-per-position"
+             (and (getf first-ask :ok)
+                  (= seq-after-first (1+ seen))
+                  (not (getf second-ask :ok))
+                  (= (the-object tbl carom::shot-seq) seq-after-first))))
+    ;; A shot planned against an older position is refused.
+    (check "stale-shot-refused"
+           (let ((r (carom::cr-table-shoot! tbl "visitor-ai-human" :direction '(1.0 0.0 0.0) :speed 2.0
+                                            :expect-seq (1- (the-object tbl carom::shot-seq)))))
+             (and (not (getf r :ok)) (getf r :stale))))))
+
 (defun run-all ()
   (setf *pass* 0 *fail* 0 *failures* nil)
   (test-physics)
@@ -420,6 +449,7 @@
   (test-seat-security)
   (test-input-hardening)
   (test-table-registry-cap)
+  (test-ai-step-once)
   (let ((res (list :ok (zerop *fail*)
                    :passed *pass*
                    :failed *fail*

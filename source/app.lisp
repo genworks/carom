@@ -470,12 +470,12 @@ and WebXR multiplayer tables over Gendl and Prompt Lab."
                     "shotSeq" (the-object tbl shot-seq)
                     "poses" (cr-table-poses-json tbl pid))))))))
    (api-ai-step (signals)
-     (declare (ignore signals))
-     (let ((tbl (the shared)))
+     (let ((tbl (the shared))
+           (seen (gethash "shotSeq" signals)))
        (if (null tbl)
            (the (reply-json! (cr-json-hash "ok" yason:false)))
            (progn
-             (cr-table-maybe-ai-shot! tbl)
+             (cr-table-maybe-ai-shot! tbl :expect-seq (and (integerp seen) seen))
              (the (reply-json!
                    (cr-json-hash
                     "ok" t

@@ -231,7 +231,7 @@ const CaromTransport = (function() {
     shoot: (shot) => callAction('api-shoot', shot),
     placeBall: (x, y) => callAction('api-place-ball', { x, y }),
     sendPose: (pose) => callAction('api-pose', pose),
-    aiStep: () => callAction('api-ai-step', {}),
+    aiStep: (seenSeq) => callAction('api-ai-step', { shotSeq: seenSeq }),
     newGame: (mode) => callAction('api-new-game', { mode })
   };
 })();
@@ -1882,7 +1882,7 @@ const CaromClient = (function() {
       state.aiScheduled = true;
       setTimeout(async () => {
         state.aiScheduled = false;
-        const res = await CaromTransport.aiStep();
+        const res = await CaromTransport.aiStep(state.shotSeq);
         if (res && res.state) applyStatePayload(res.state);
         else refreshState();
       }, 450);
@@ -1961,7 +1961,7 @@ const CaromClient = (function() {
         state.aiScheduled = true;
         setTimeout(async () => {
           state.aiScheduled = false;
-          const res = await CaromTransport.aiStep();
+          const res = await CaromTransport.aiStep(state.shotSeq);
           if (res && res.state) applyStatePayload(res.state);
           else refreshState();
         }, 350);

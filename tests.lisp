@@ -441,6 +441,22 @@
                                             :expect-seq (1- (the-object tbl carom::shot-seq)))))
              (and (not (getf r :ok)) (getf r :stale))))))
 
+(defun test-seat-labels ()
+  ;; A seated player who gave no name is a player, not an open seat.
+  (let ((tbl (carom::cr-find-table (carom::cr-fresh-table-name) :mode :eight-ball)))
+    (carom::cr-table-join! tbl "visitor-named" "p1")
+    (carom::cr-remember-name "visitor-named" "Ada")
+    (carom::cr-table-join! tbl "visitor-unnamed" "p2")
+    (let* ((seats (gethash "seats" (carom::cr-table-state-json tbl :visitor-id "visitor-named")))
+           (p1 (gethash "p1" seats))
+           (p2 (gethash "p2" seats)))
+      (check "unnamed-seated-player-not-shown-open"
+             (and (equal (gethash "name" p1) "Ada")
+                  (equal (gethash "name" p2) "Player 2")
+                  (equal (carom::cr-holder-name (the-object tbl carom::p2-holder) nil "Open Seat" "Player 2")
+                         "Player 2")
+                  (equal (carom::cr-holder-name nil nil "Open Seat" "Player 2") "Open Seat"))))))
+
 (defun max-fraction-digits (text)
   "The longest run of digits after a decimal point in TEXT."
   (let ((best 0) (run nil))
@@ -474,6 +490,7 @@
   (test-table-registry-cap)
   (test-ai-step-once)
   (test-shot-payload)
+  (test-seat-labels)
   (let ((res (list :ok (zerop *fail*)
                    :passed *pass*
                    :failed *fail*

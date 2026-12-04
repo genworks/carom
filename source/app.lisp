@@ -48,8 +48,8 @@ and WebXR multiplayer tables over Gendl and Prompt Lab."
            (seat (and tbl me (cr-table-seat-of tbl me)))
            (st (and tbl (the-object tbl game-state)))
            (mode-label (if st (cr-mode-label (getf st :mode)) "8-Ball"))
-           (p1-name (if tbl (cr-holder-name (the-object tbl p1-holder) (the-object tbl p1-computer?) "Player 1") "Player 1"))
-           (p2-name (if tbl (cr-holder-name (the-object tbl p2-holder) (the-object tbl p2-computer?) "Open Seat") "Open Seat")))
+           (p1-name (if tbl (cr-holder-name (the-object tbl p1-holder) (the-object tbl p1-computer?) "Open Seat" "Player 1") "Player 1"))
+           (p2-name (if tbl (cr-holder-name (the-object tbl p2-holder) (the-object tbl p2-computer?) "Open Seat" "Player 2") "Open Seat")))
       (the beat)
       (the notice)
       (with-lhtml-string ()
@@ -108,8 +108,8 @@ and WebXR multiplayer tables over Gendl and Prompt Lab."
                                  (st (the-object tbl game-state))
                                  (p1 (the-object tbl p1-holder))
                                  (p2 (the-object tbl p2-holder))
-                                 (p1n (cr-holder-name p1 (the-object tbl p1-computer?) "Open"))
-                                 (p2n (cr-holder-name p2 (the-object tbl p2-computer?) "Open"))
+                                 (p1n (cr-holder-name p1 (the-object tbl p1-computer?) "Open" "Player 1"))
+                                 (p2n (cr-holder-name p2 (the-object tbl p2-computer?) "Open" "Player 2"))
                                  (open? (or (null p1) (null p2))))
                             (htm
                              (:tr

@@ -350,7 +350,8 @@ and WebXR multiplayer tables over Gendl and Prompt Lab."
      nil)
    (rerack-table ()
      (when (and (the (act-ok?)) (the shared))
-       (cr-table-new-game! (the shared))
+       (let ((res (cr-table-new-game! (the shared) (the visitor-id))))
+         (the (set-slot! :notice (or (getf res :error) ""))))
        (the (set-slot! :beat (1+ (the beat)))))
      nil)
    (leave-table ()
@@ -465,11 +466,12 @@ and WebXR multiplayer tables over Gendl and Prompt Lab."
      (let ((tbl (the shared)))
        (if (null tbl)
            (the (reply-json! (cr-json-hash "ok" yason:false)))
-           (progn
-             (cr-table-new-game! tbl (gethash "mode" signals))
+           (let* ((mode (gethash "mode" signals))
+                  (res (cr-table-new-game! tbl (the visitor-id) (and (stringp mode) mode))))
              (the (reply-json!
                    (cr-json-hash
-                    "ok" t
+                    "ok" (cr-bool (getf res :ok))
+                    "error" (or (getf res :error) :null)
                     "state" (cr-table-state-json tbl :visitor-id (the visitor-id) :include-last-shot nil)))))))))
   :objects
   ((act-key-control :type 'text-form-control :default "" :domain :string)

@@ -282,15 +282,53 @@
            (encoded (with-output-to-string (s) (yason:encode st-json s))))
       (check "avatar-pose-relay"
              (and (= (length for-gamma) 1)
-                  (equal (gethash "playerId" (aref for-gamma 0)) "visitor-alpha")
+                  (stringp (gethash "playerId" (aref for-gamma 0)))
                   (eq (gethash "aiming" (aref for-gamma 0)) t)
-                  (> (length encoded) 200))))))
+                  (> (length encoded) 200)))
+      ;; The relay must not hand other viewers a visitor's key (the key seats its holder),
+      ;; and the avatar's id must stay the same from one pose to the next.
+      (carom::cr-table-update-pose! tbl "visitor-alpha" (carom::cr-json-hash "timestamp" 1300.0) :name "Alpha" :seat "p1")
+      (let ((again (carom::cr-table-poses-json tbl "visitor-gamma"))
+            (encoded-poses (with-output-to-string (s) (yason:encode (carom::cr-table-poses-json tbl) s))))
+        (check "avatar-relay-hides-visitor-keys"
+               (and (not (search "visitor-alpha" encoded-poses))
+                    (not (search "visitor-gamma" encoded-poses))
+                    (equal (gethash "playerId" (aref again 0))
+                           (gethash "playerId" (aref for-gamma 0)))))))))
+
+(defun test-seat-security ()
+  ;; A visitor whose key is "computer" must not hold the computer's seat.
+  (let ((tbl (carom::cr-find-table (carom::cr-fresh-table-name) :mode :eight-ball)))
+    (carom::cr-table-join! tbl "visitor-human" "p1")
+    (carom::cr-table-seat-computer! tbl "p2")
+    (check "computer-seat-not-claimable-by-key"
+           (and (equal (carom::cr-table-seat-of tbl "visitor-human") "p1")
+                (null (carom::cr-table-seat-of tbl "computer"))
+                (equal (carom::cr-holder-name (the-object tbl carom::p2-holder)
+                                              (the-object tbl carom::p2-computer?))
+                       "Computer")))
+    (carom::cr-table-leave! tbl "computer")
+    (check "computer-seat-not-vacated-by-key"
+           (the-object tbl carom::p2-computer?))
+    ;; Only a seated player re-racks: a watcher's request is refused and changes nothing.
+    (carom::cr-table-shoot! tbl "visitor-human" :direction '(1.0 0.0 0.0) :speed 3.0)
+    (let* ((seq (the-object tbl carom::shot-seq))
+           (by-watcher (carom::cr-table-new-game! tbl "visitor-watcher"))
+           (seq-after-watcher (the-object tbl carom::shot-seq))
+           (by-player (carom::cr-table-new-game! tbl "visitor-human")))
+      (check "rerack-only-by-a-seated-player"
+             (and (not (getf by-watcher :ok))
+                  (= seq seq-after-watcher)
+                  (getf by-player :ok)
+                  (= (the-object tbl carom::shot-seq) (1+ seq))
+                  (getf (the-object tbl carom::game-state) :break?))))))
 
 (defun run-all ()
   (setf *pass* 0 *fail* 0 *failures* nil)
   (test-physics)
   (test-rules)
   (test-table-and-avatars)
+  (test-seat-security)
   (let ((res (list :ok (zerop *fail*)
                    :passed *pass*
                    :failed *fail*

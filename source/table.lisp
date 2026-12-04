@@ -86,7 +86,8 @@
 (defun cr-holder-name (holder &optional computer? default-label)
   (cond (computer? "Computer")
         ((null holder) (or default-label "Open"))
-        ((string= holder "computer") "Computer")
+        ((eq holder :computer) "Computer")
+        ((not (stringp holder)) (or default-label "Player"))
         (t (or (bt:with-lock-held (*cr-names-lock*) (gethash holder *cr-names*))
                default-label
                "Player"))))
@@ -168,7 +169,7 @@ shot history/keyframes, and 15-20 Hz multiplayer avatar pose buffer."
     (values humans (length tables))))
 
 (defun cr-seat-of-unlocked (tbl visitor)
-  (when visitor
+  (when (stringp visitor)
     (cond ((equal visitor (the-object tbl p1-holder)) "p1")
           ((equal visitor (the-object tbl p2-holder)) "p2")
           (t nil))))
@@ -221,16 +222,17 @@ shot history/keyframes, and 15-20 Hz multiplayer avatar pose buffer."
     (cr-notify-watchers! tbl)))
 
 (defun cr-table-seat-computer! (tbl &optional (seat "p2"))
-  "Seat computer opponent in SEAT ('p1' or 'p2')."
+  "Seat computer opponent in SEAT ('p1' or 'p2').  The seat's holder is the keyword
+:COMPUTER, which no visitor key (a string) can equal, so no visitor can claim it."
   (bt:with-lock-held ((the-object tbl tbl-lock))
     (the-object tbl (set-slot! :last-active (get-universal-time)))
     (if (equal seat "p1")
         (progn
-          (the-object tbl (set-slot! :p1-holder "computer"))
+          (the-object tbl (set-slot! :p1-holder :computer))
           (the-object tbl (set-slot! :p1-computer? t))
           "p1")
         (progn
-          (the-object tbl (set-slot! :p2-holder "computer"))
+          (the-object tbl (set-slot! :p2-holder :computer))
           (the-object tbl (set-slot! :p2-computer? t))
           "p2"))))
 
@@ -249,16 +251,22 @@ shot history/keyframes, and 15-20 Hz multiplayer avatar pose buffer."
     (the-object tbl (set-slot! :last-active (get-universal-time))))
   (cr-notify-watchers! tbl))
 
-(defun cr-table-new-game! (tbl &optional mode)
-  "Re-rack TBL in MODE (default keeps current mode)."
-  (bt:with-lock-held ((the-object tbl tbl-lock))
-    (let* ((st (the-object tbl game-state))
-           (m (if mode (cr-normalize-mode mode) (cr-normalize-mode (getf st :mode)))))
-      (the-object tbl (set-slot! :game-state (cr-initial-game-state :mode m :table (the-object tbl billiard))))
-      (the-object tbl (set-slot! :last-shot nil))
-      (the-object tbl (set-slot! :shot-seq (1+ (the-object tbl shot-seq))))
-      (the-object tbl (set-slot! :last-active (get-universal-time)))))
-  (cr-notify-watchers! tbl))
+(defun cr-table-new-game! (tbl visitor &optional mode)
+  "Re-rack TBL in MODE (default keeps current mode), when VISITOR holds one of its seats.
+Returns (:ok t) or (:ok nil :error text)."
+  (let ((res
+          (bt:with-lock-held ((the-object tbl tbl-lock))
+            (if (not (cr-seat-of-unlocked tbl visitor))
+                (list :ok nil :error "Only a seated player can re-rack this table.")
+                (let* ((st (the-object tbl game-state))
+                       (m (if mode (cr-normalize-mode mode) (cr-normalize-mode (getf st :mode)))))
+                  (the-object tbl (set-slot! :game-state (cr-initial-game-state :mode m :table (the-object tbl billiard))))
+                  (the-object tbl (set-slot! :last-shot nil))
+                  (the-object tbl (set-slot! :shot-seq (1+ (the-object tbl shot-seq))))
+                  (the-object tbl (set-slot! :last-active (get-universal-time)))
+                  (list :ok t))))))
+    (when (getf res :ok) (cr-notify-watchers! tbl))
+    res))
 
 (defun cr-table-place-cue-ball! (tbl shooter-or-visitor x y)
   "Place cue ball at (X, Y) when ball-in-hand is active for SHOOTER-OR-VISITOR."
@@ -414,10 +422,16 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
           (ts (let ((tv (gethash "timestamp" pose-ht)))
                 (if (numberp tv) (cr-df tv) 0.0d0))))
       (bt:with-lock-held ((the-object tbl tbl-lock))
-        (let ((poses (the-object tbl poses))
-              (stale nil))
+        (let* ((poses (the-object tbl poses))
+               (stale nil)
+               (old (gethash player-id poses))
+               ;; The id other viewers see: opaque, never the visitor's key, which is
+               ;; what seats a visitor and must stay with its owner.
+               (avatar-id (or (getf old :avatar-id)
+                              (format nil "av-~36r" (random (expt 36 10))))))
           (setf (gethash player-id poses)
                 (list :player-id player-id
+                      :avatar-id avatar-id
                       :seat (or seat (cr-seat-of-unlocked tbl player-id))
                       :name (or name (cr-holder-name player-id nil "Player"))
                       :head head
@@ -445,7 +459,7 @@ Returns plist (:ok t/nil :error ... :shot-seq ... :shot-json ... :state ...)."
                    (when (and (not (equal k exclude-id))
                               (<= (- now (or (getf v :updated-at) 0.0d0)) *cr-pose-ttl-seconds*))
                      (push (cr-json-hash
-                            "playerId" (getf v :player-id)
+                            "playerId" (getf v :avatar-id)
                             "seat" (or (getf v :seat) :null)
                             "name" (or (getf v :name) "Player")
                             "head" (getf v :head)

@@ -309,7 +309,19 @@
                        "Computer")))
     (carom::cr-table-leave! tbl "computer")
     (check "computer-seat-not-vacated-by-key"
-           (the-object tbl carom::p2-computer?))))
+           (the-object tbl carom::p2-computer?))
+    ;; Only a seated player re-racks: a watcher's request is refused and changes nothing.
+    (carom::cr-table-shoot! tbl "visitor-human" :direction '(1.0 0.0 0.0) :speed 3.0)
+    (let* ((seq (the-object tbl carom::shot-seq))
+           (by-watcher (carom::cr-table-new-game! tbl "visitor-watcher"))
+           (seq-after-watcher (the-object tbl carom::shot-seq))
+           (by-player (carom::cr-table-new-game! tbl "visitor-human")))
+      (check "rerack-only-by-a-seated-player"
+             (and (not (getf by-watcher :ok))
+                  (= seq seq-after-watcher)
+                  (getf by-player :ok)
+                  (= (the-object tbl carom::shot-seq) (1+ seq))
+                  (getf (the-object tbl carom::game-state) :break?))))))
 
 (defun run-all ()
   (setf *pass* 0 *fail* 0 *failures* nil)

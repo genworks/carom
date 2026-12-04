@@ -251,16 +251,22 @@ shot history/keyframes, and 15-20 Hz multiplayer avatar pose buffer."
     (the-object tbl (set-slot! :last-active (get-universal-time))))
   (cr-notify-watchers! tbl))
 
-(defun cr-table-new-game! (tbl &optional mode)
-  "Re-rack TBL in MODE (default keeps current mode)."
-  (bt:with-lock-held ((the-object tbl tbl-lock))
-    (let* ((st (the-object tbl game-state))
-           (m (if mode (cr-normalize-mode mode) (cr-normalize-mode (getf st :mode)))))
-      (the-object tbl (set-slot! :game-state (cr-initial-game-state :mode m :table (the-object tbl billiard))))
-      (the-object tbl (set-slot! :last-shot nil))
-      (the-object tbl (set-slot! :shot-seq (1+ (the-object tbl shot-seq))))
-      (the-object tbl (set-slot! :last-active (get-universal-time)))))
-  (cr-notify-watchers! tbl))
+(defun cr-table-new-game! (tbl visitor &optional mode)
+  "Re-rack TBL in MODE (default keeps current mode), when VISITOR holds one of its seats.
+Returns (:ok t) or (:ok nil :error text)."
+  (let ((res
+          (bt:with-lock-held ((the-object tbl tbl-lock))
+            (if (not (cr-seat-of-unlocked tbl visitor))
+                (list :ok nil :error "Only a seated player can re-rack this table.")
+                (let* ((st (the-object tbl game-state))
+                       (m (if mode (cr-normalize-mode mode) (cr-normalize-mode (getf st :mode)))))
+                  (the-object tbl (set-slot! :game-state (cr-initial-game-state :mode m :table (the-object tbl billiard))))
+                  (the-object tbl (set-slot! :last-shot nil))
+                  (the-object tbl (set-slot! :shot-seq (1+ (the-object tbl shot-seq))))
+                  (the-object tbl (set-slot! :last-active (get-universal-time)))
+                  (list :ok t))))))
+    (when (getf res :ok) (cr-notify-watchers! tbl))
+    res))
 
 (defun cr-table-place-cue-ball! (tbl shooter-or-visitor x y)
   "Place cue ball at (X, Y) when ball-in-hand is active for SHOOTER-OR-VISITOR."

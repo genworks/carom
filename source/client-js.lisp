@@ -398,7 +398,8 @@ const Carom2DView = (function() {
     const rh = th + rail * 2;
     ctx.fillStyle = '#4a2c1a';
     ctx.beginPath();
-    ctx.roundRect(rx, ry, rw, rh, 14);
+    if (ctx.roundRect) ctx.roundRect(rx, ry, rw, rh, 14);
+    else ctx.rect(rx, ry, rw, rh);  // Safari before 16 has no roundRect
     ctx.fill();
     ctx.strokeStyle = '#b8860b';
     ctx.lineWidth = 2;
@@ -2062,22 +2063,30 @@ const CaromClient = (function() {
   }
 
   function startPoseLoop() {
-    if (poseTimer) clearInterval(poseTimer);
-    // 18 Hz avatar pose & table delta relay (~55 ms)
-    poseTimer = setInterval(async () => {
-      if (!state.tableName || document.hidden) return;
-      const pose = Carom3DView.synthesizeDesktopPose(state);
-      pose.timestamp = performance.now();
-      try {
-        const res = await CaromTransport.sendPose(pose);
-        if (res && res.ok) {
-          if (Array.isArray(res.poses)) state.remotePoses = res.poses;
-          if (typeof res.shotSeq === 'number' && res.shotSeq !== state.shotSeq && !state.animating) {
-            refreshState();
+    if (poseTimer) clearTimeout(poseTimer);
+    // Avatar pose and table-change relay.  It runs at about 18 Hz (55 ms)
+    // only while someone can see the avatars: the 3D view is up, or another
+    // player's pose is live at this table.  Otherwise it is just the poll
+    // that notices a new shot, and 500 ms is plenty.  Each request waits
+    // for the previous one, so a slow server never piles them up.
+    const tick = async () => {
+      if (state.tableName && !document.hidden) {
+        const pose = Carom3DView.synthesizeDesktopPose(state);
+        pose.timestamp = performance.now();
+        try {
+          const res = await CaromTransport.sendPose(pose);
+          if (res && res.ok) {
+            if (Array.isArray(res.poses)) state.remotePoses = res.poses;
+            if (typeof res.shotSeq === 'number' && res.shotSeq !== state.shotSeq && !state.animating) {
+              refreshState();
+            }
           }
-        }
-      } catch (e) {}
-    }, 55);
+        } catch (e) {}
+      }
+      const live = state.viewMode === '3d' || (state.remotePoses && state.remotePoses.length > 0);
+      poseTimer = setTimeout(tick, live ? 55 : 500);
+    };
+    poseTimer = setTimeout(tick, 55);
   }
 
   function init() {

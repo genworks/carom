@@ -5,8 +5,8 @@ WebXR Billiards & Multiplayer Avatars for **The Games Room**, built in Common Li
 ## Features
 
 - **Authoritative Gendl Physics & Rules (`source/physics.lisp`, `source/rules.lisp`):**
-  - Regulation 9-foot (2.54 m × 1.27 m) 2:1 slate `billiard-table` with 6 pocket bounding circles (`0.058 m` corner, `0.052 m` side), `0.0285 m` balls, cushion restitution, and sliding/rolling friction.
-  - Deterministic sub-stepped 2D solver accepting `(:action :shoot :player-id ... :cue-origin ... :direction ... :speed ... :spin ...)` with normalized `[-1, 1]` follow, draw, and English tip offset, outputting compact trajectory keyframes and positional audio events.
+  - Regulation 9-foot (2.54 m × 1.27 m) 2:1 slate `billiard-table` with 6 jawed pocket mouths and recessed drop circles (`0.058 m` / `0.052 m` reference pockets), `0.0285 m` balls, cushion restitution, and solid-sphere sliding/rolling friction.
+  - Deterministic sub-stepped 2D solver with 3D ball angular velocity accepting `(:action :shoot :player-id ... :cue-origin ... :direction ... :speed ... :spin ...)` with normalized `[-1, 1]` follow, draw, and English tip offset (for a level cue, side spin acts at cushion rebounds and ball-ball cut throw rather than mid-table swerve), outputting compact trajectory keyframes and positional audio events.
   - **8-Ball**, **9-Ball**, **Solo Practice**, ball-in-hand placement, and a computer AI shot planner.
 - **Multiplayer Room & Avatar Relay (`source/table.lisp`):**
   - Thread-safe shared table registry, seat management, and `gdlAction` JSON endpoints.

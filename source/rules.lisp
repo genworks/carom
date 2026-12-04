@@ -538,14 +538,18 @@ Returns plist (:cue-origin ... :direction ... :speed ... :spin ... :place-cue (x
                                   (when (and c-clear t-clear)
                                     (let ((score (- (* cos-cut 4.0d0) (+ c-dist t-dist))))
                                       (when (> score best-score)
-                                        (setf best-score score
-                                              best-plan
-                                              (list :player-id player-id
-                                                    :cue-origin (list use-cx use-cy (the-object table surface-height))
-                                                    :direction (list cdx cdy 0.0d0)
-                                                    :speed (min 3.4d0 (max 1.5d0 (+ 1.1d0 (* 0.85d0 (+ c-dist t-dist)))))
-                                                    :spin (list 0.0d0 0.0d0)
-                                                    :place-cue (when bih (list use-cx use-cy)))))))))))))))))))))
+                                        (let* ((v-obj (sqrt (+ 0.81d0 (* 0.54d0 t-dist))))
+                                               (v-imp (/ v-obj (* 0.975d0 cos-cut)))
+                                               (spd (cr-clamp (* 1.4d0 (sqrt (+ (* v-imp v-imp) (* 0.2943d0 c-dist))))
+                                                              1.35d0 4.2d0)))
+                                          (setf best-score score
+                                                best-plan
+                                                (list :player-id player-id
+                                                      :cue-origin (list use-cx use-cy (the-object table surface-height))
+                                                      :direction (list cdx cdy 0.0d0)
+                                                      :speed spd
+                                                      :spin (list 0.0d0 0.0d0)
+                                                      :place-cue (when bih (list use-cx use-cy))))))))))))))))))))))
       (or best-plan
           ;; Fallback: aim at nearest legal target ball
           (let* ((nearest-id (first targets))

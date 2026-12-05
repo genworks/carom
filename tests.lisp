@@ -592,6 +592,14 @@
            (and (< (length all) 120000)
                 (<= (max-fraction-digits frames) 4)))))
 
+(defun test-copy-link-app-url ()
+  (let ((js (carom::cr-page-js "poll()" "arrive()" "link()" "k" "ak" "n" "t")))
+    (check "copy-link-uses-app-entry"
+           (and (search "caromShareUrl" js)
+                (search "/prompt-lab/d/" js)
+                (search "/prompt-lab/app" js)
+                (not (search "var u = new URL(window.location.href);" js))))))
+
 (defun run-all ()
   (setf *pass* 0 *fail* 0 *failures* nil)
   (test-physics)
@@ -604,6 +612,7 @@
   (test-ai-step-once)
   (test-shot-payload)
   (test-seat-labels)
+  (test-copy-link-app-url)
   (let ((res (list :ok (zerop *fail*)
                    :passed *pass*
                    :failed *fail*

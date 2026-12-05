@@ -141,13 +141,35 @@ select,input[type=text]{min-height:44px;font-size:16px;border-radius:8px;border:
     }
   };
 
+  window.caromShareUrl = function(tname, href) {
+    if (!tname) return '';
+    var u = new URL(href || window.location.href);
+    var q = u.searchParams;
+    var o = u.origin;
+    var out;
+    var d = q.get('d');
+    var s = q.get('session');
+    if (d) {
+      out = new URL('/prompt-lab/d/' + encodeURIComponent(d), o);
+      out.searchParams.set('d', d);
+    } else if (s) {
+      out = new URL('/prompt-lab/app', o);
+      out.searchParams.set('session', s);
+    } else {
+      var p = (u.pathname && u.pathname.indexOf('/sessions/') === 0) ? '/' : (u.pathname || '/');
+      out = new URL(p, o);
+      var b = q.get('backend');
+      if (b) out.searchParams.set('backend', b);
+    }
+    out.searchParams.set('table', tname);
+    return out.toString();
+  };
+
   window.caromCopyLink = function(btn) {
     var meta = document.getElementById('carom-table-meta');
     var tname = meta ? (meta.getAttribute('data-table') || '') : '';
     if (!tname) return;
-    var u = new URL(window.location.href);
-    u.searchParams.set('table', tname);
-    var text = u.toString();
+    var text = window.caromShareUrl(tname, window.location.href);
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(text).then(function() {
         var orig = btn.textContent;

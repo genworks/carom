@@ -8,34 +8,33 @@
 
 # GitLab CI for genworks/carom.
 #
-# Two stages:
+# One stage:
 #
 #   cold-load  THE GATE.  Load the system on a COLD Gendl image
-#              (genworks/gendl:devo-ccl, the image the Prompt Lab's VMs are
-#              built from), with the Prompt Lab under it; any warning or
-#              error fails.  Fetch /carom from the image's own server.
-#              Build the deployable single file (build/handover.lisp) and
-#              put it through the lab's admission checks (admit.lisp).  Then
-#              run the tests (tests.lisp): any that fails, or none run, fails
+#              (genworks/gendl:devo-ccl) with the Prompt Lab under it (the
+#              page object is a prompt-lab:web-app); any warning or error
+#              fails.  Fetch /carom from the image's own server.  Then run
+#              the tests (tests.lisp): any that fails, or none run, fails
 #              the job.  All of it is ci/cold-load.lisp.
-#   deploy     The single file, built again at this commit, sent with
-#              pl-deploy: main as `billiards` (a release), devo as
-#              `billiards-devo`, a feature branch as `billiards-<branch>` on
-#              request.  It waits for cold-load and for nothing else.
+#
+# NO DEPLOY HERE.  Billiards is served by the Games Room (gw/apps
+# games-room), which builds Carom into a saved image of its own at a
+# pinned commit; that image is what goes live at billiards.gen.works.
+# This pipeline used to send a single-file build to the Prompt Lab with
+# pl-deploy (main as `billiards`, devo as `billiards-devo`); those jobs
+# are retired.  The single file can still be made and checked by hand
+# (README, "Build and verify the Prompt Lab handover file").
 #
 # NOT A GATE HERE: a browser play-through (a break and a computer turn in
 # 2D and 3D, two browsers at one table by its link, a phone-width check,
 # no request leaving the page's origin).  Its rig is not in this
 # repository, so this pipeline cannot run it.  It is run on a development
-# host, against a live server, BEFORE a release is merged to main; devo
-# deploys on the gate above alone.
+# host, against a live server, before a release is merged to main.
 #
 # Runner: the amd64 DOCKER executor (tag "amd64-docker"); every job runs
 # inside its image as the image's own user.
 
-# A branch's push starts a pipeline; a tag starts none.  A release is the
-# merge to main that `git flow release finish` (or `hotfix finish`) makes,
-# and that merge deploys; the tag is the record.
+# A branch's push starts a pipeline; a tag starts none.
 workflow:
   rules:
     - if: $CI_COMMIT_TAG
@@ -44,27 +43,16 @@ workflow:
 
 stages:
   - cold-load
-  - deploy
 
 variables:
   GIT_DEPTH: "1"
   # The Prompt Lab lives in the demos repository, and depends on Monocle,
   # a repository of its own.  Each is fetched as an archive (the image
-  # carries curl and tar, not git) at a PINNED commit: a change on either's
-  # branch cannot stall this pipeline, and the gate admits the file against
-  # the lab the deployments run on, not a newer one.
-  # Moving a pin is a commit here, made on purpose: to the commits a deployment's
-  # own source page names for demos and monocle (/prompt-lab/d/<name>/source),
-  # when the lab the deployments run on is rebuilt; pl-deploy comes from DEMOS_REF.
+  # carries curl and tar, not git) at a PINNED commit, so a change on
+  # either's branch cannot stall this pipeline.  Moving a pin is a commit
+  # here, made on purpose.
   DEMOS_REF: "3b4d5acfbb14ecf12de2dbcdead43627553c393a"
   MONOCLE_REF: "1723fd9377d9ac7a6f15498b4e925a4b413f1f96"
-  # What a deployment calls itself: its title (the gallery, the source page,
-  # the installed app's name) and its one-sentence description.  The deploy
-  # job sends both with every deploy, so neither is typed by hand: main's
-  # deployment takes them as they are, any other branch's with the branch
-  # named.
-  APP_TITLE: "Carom"
-  APP_BLURB: "Regulation 9-foot billiards in 2D, 3D WebGL2, and WebXR with multiplayer avatars, built in Common Lisp on Gendl"
 
 .fetch-lab: &fetch-lab
   - rm -rf /tmp/carom && cp -r "$CI_PROJECT_DIR" /tmp/carom
@@ -90,142 +78,10 @@ cold-load:
       CAROM_DIR=/tmp/carom DEMOS_DIR=/tmp/demos MONOCLE_DIR=/tmp/monocle
       ./gdl/program/gdl-ccl -n -b --load /tmp/carom/ci/cold-load.lisp
 
-# Deploy: build the single file at this commit and send it with pl-deploy,
-# to the deployment of the branch's environment:
-#
-#   main       a release: the merge to main that `git flow release finish`
-#              makes (it also tags the version; the tag is the record, the
-#              merge the trigger).  Deployed automatically as `billiards`,
-#              https://billiards.gen.works.  The browser play-through is run
-#              on a development host before that merge (see the head of
-#              this file).
-#   devo       every push.  Deployed automatically as `billiards-devo`,
-#              https://billiards-devo.gen.works.
-#   feature/*  only on request (a manual job), as `billiards-<branch>`,
-#              stopped after 7 days idle.  Each such deployment needs its
-#              own token.
-#
-# The names: the deployments are named for the game, the repository for
-# the game's own name.  genworks/carom (a carom is a ball glancing off
-# another, and the name of the pocketless game) deploys as
-# billiards.gen.works and billiards-devo.gen.works, so the environments
-# below are `billiards` and `billiards-devo`, not `carom`.
-#
-# The credential: one command-line token per deployment (pltok_..., it
-# deploys that deployment alone and the front keeps only its hash).  In the
-# project's CI settings, ONE variable name with one value per environment:
-# PL_DEPLOY_TOKEN, type FILE, masked, protected, environment scope
-# `billiards` for main's token and `billiards-devo` for devo's.  Protected
-# variables reach protected branches only: main and devo are both
-# protected.  The Prompt Lab's launch script (prompt-lab/cli/pl-launch in
-# the demos repository) makes the tokens and sets these variables, and
-# PL_FRONT beside them.  The token is never printed: pl-deploy hands it to
-# curl on standard input, and the job keeps its own copy of the file,
-# readable by the job's user alone, as pl-deploy asks.
-#
-# --open: no private session is live in CI, so pl-deploy opens one first,
-# as the tokens' author.  It holds a hangar slot until the front ends it
-# idle; a second deploy by the same author inside that time finds it open
-# and uses it.  The front allows a fixed number of opens a day from one
-# address.
-#
-# Files: carom has none (the client, its textures and its sounds are made
-# in the page), so no --files is sent, and the first deploy of a name
-# creates its deployment from here.
-#
-# Title and blurb: every deploy sends them (APP_TITLE and APP_BLURB above),
-# so the deployment's name on the gallery is set here and nowhere by hand:
-# "Carom" for the release, "Carom (devo)" for devo, "Carom (<branch>)" for
-# a feature deployment, and the blurb names the branch on all but the
-# release.  A deploy with a title retitles an existing deployment, so
-# changing either is a commit here.
-.deploy: &deploy
-  stage: deploy
-  image: genworks/gendl:devo-ccl
-  tags:
-    - amd64-docker
-  needs: ["cold-load"]
-  variables:
-    # set in the project's CI settings, not here:
-    #   PL_FRONT          the private front's public address        (variable)
-    #   PL_DEPLOY_TOKEN   the environment's command-line token      (FILE, masked,
-    #                     protected, scoped to the job's environment)
-    GIT_DEPTH: "1"
-    PL_DEPLOY_CONF: /tmp/pl/cli.conf
-  script:
-    - *fetch-lab
-    - cd /opt/gendl
-    - >-
-      ./gdl/program/gdl-ccl -n -b --load /tmp/carom/build/handover.lisp
-      --eval "(carom-build:write-handover \"/tmp/carom.lisp\" :commit \"$CI_COMMIT_SHA\")"
-      --eval "(uiop:quit 0)"
-    - test -s /tmp/carom.lisp
-    # the file that is deployed, kept as the job's artifact when the project directory takes it
-    - >-
-      cp /tmp/carom.lisp "$CI_PROJECT_DIR/carom.lisp"
-      || echo "no artifact kept (the project directory is not this user's to write)"
-    - rm -rf /tmp/pl && mkdir -m 700 /tmp/pl
-    - install -m 600 "$PL_DEPLOY_TOKEN" /tmp/pl/deploy.token
-    - >-
-      printf 'front = %s\ntoken-file = /tmp/pl/deploy.token\nwait = 180\n' "$PL_FRONT" > /tmp/pl/cli.conf
-    # the title and the description: the app's own as `billiards`; as `billiards-devo`,
-    # "Carom (devo)" and the branch named in the description; a feature's the same way
-    - >-
-      case "$CI_ENVIRONMENT_NAME" in
-      billiards) DEPLOY_TITLE="$APP_TITLE"; DEPLOY_BLURB="$APP_BLURB." ;;
-      *) DEPLOY_TITLE="$APP_TITLE (${CI_ENVIRONMENT_NAME#billiards-})";
-      DEPLOY_BLURB="$APP_BLURB, from the ${CI_ENVIRONMENT_NAME#billiards-} branch." ;;
-      esac
-    - >-
-      bash /tmp/demos/prompt-lab/cli/pl-deploy /tmp/carom.lisp --name "$CI_ENVIRONMENT_NAME" --open
-      --title "$DEPLOY_TITLE" --blurb "$DEPLOY_BLURB"
-  artifacts:
-    paths:
-      - carom.lisp               # the file that was deployed, for the record
-    expire_in: 30 days
-
-deploy-main:
-  <<: *deploy
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "main"'
-  environment:
-    name: billiards
-    url: https://billiards.gen.works
-  resource_group: billiards      # two releases never race
-
-deploy-devo:
-  <<: *deploy
-  rules:
-    - if: '$CI_COMMIT_BRANCH == "devo"'
-  environment:
-    name: billiards-devo
-    url: https://billiards-devo.gen.works
-  resource_group: billiards-devo
-
-deploy-feature:
-  <<: *deploy
-  rules:
-    - if: '$CI_COMMIT_BRANCH =~ /^feature\//'
-      when: manual
-  environment:
-    name: billiards-$CI_COMMIT_REF_SLUG
-    auto_stop_in: 7 days
-  resource_group: billiards-$CI_COMMIT_REF_SLUG
-
-# BEFORE THE FIRST PIPELINE (none of it is done yet):
-#
-# - The project genworks/carom exists on GitLab with main and devo pushed.
-# - pl-launch has made the two tokens, set PL_DEPLOY_TOKEN (per environment)
-#   and PL_FRONT as CI variables, and protected main and devo.  Until it
-#   has, a devo push fails its deploy job on an empty token.
-#
 # STILL OPEN:
 #
 # 1. The browser play-through in this pipeline: a rig (its driver and a
 #    phone-width check) in test/, an image with node and Chromium, and the
 #    app served from the cold image as a service.
-# 2. A feature deployment: its token is made when one is asked for, and
-#    feature branches are not protected, so its token cannot be a protected
-#    variable unless feature/* is made a protected pattern.
-# 3. A deploy straight from CI, with no private session opened for it, once
-#    the front takes one.
+# 2. The project's CI settings still hold PL_DEPLOY_TOKEN (per environment)
+#    and PL_FRONT from the retired deploy jobs; nothing here reads them now.

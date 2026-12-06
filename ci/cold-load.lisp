@@ -80,19 +80,9 @@
                (error "the page (~a characters) has no ~s" (length body) mark)))
            t)))
 
-(defparameter *handover* "/tmp/carom-handover.lisp")
-
-(step! "the handover: made and admitted"
-       (lambda ()
-         (load (merge-pathnames "build/handover.lisp" *carom-dir*))
-         (uiop:symbol-call :carom-build :write-handover *handover* :root *carom-dir*
-                           :commit (or (uiop:getenv "CI_COMMIT_SHA") "local"))
-         (load (merge-pathnames "admit.lisp" *carom-dir*))
-         (let ((r (uiop:symbol-call :carom-admit :check *handover*)))
-           (format t "~&      ~s~%" r)
-           (unless (and (getf r :admitted) (null (getf r :warnings)))
-             (error "not admitted cleanly: ~s" r))
-           t)))
+;; The Prompt Lab handover file (build/handover.lisp, admit.lisp) is no
+;; longer made here: nothing deploys it since Billiards moved to the Games
+;; Room.  It can still be made and checked by hand (README).
 
 (step! "the test suite"
        (lambda ()

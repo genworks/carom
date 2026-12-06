@@ -600,6 +600,26 @@
                 (search "/prompt-lab/app" js)
                 (not (search "var u = new URL(window.location.href);" js))))))
 
+(defun test-vr-table-and-cue-js ()
+  (let ((js3 carom::*cr-3d-js*)
+        (js-all carom::*cr-client-js*))
+    (check "table-surface-no-z-fighting"
+           (and (search "precision highp float;" js3)
+                (not (search "precision mediump float;" js3))
+                (search "H - 0.068" js3)
+                (not (search "H - 0.055" js3))
+                (search "H + 0.0025" js3)
+                (search "H + 0.004" js3)
+                (search "H + 0.006" js3)
+                (search "H + 0.008" js3)))
+    (check "vr-cue-controls-and-placard"
+           (and (search "strokeOffset" js3)
+                (search "bridgeSnapped" js3)
+                (search "oneHand" js3)
+                (search "pointerRay" js3)
+                (search "getVrPlacardTexture" js3)
+                (search "setSpin" js-all)))))
+
 (defun run-all ()
   (setf *pass* 0 *fail* 0 *failures* nil)
   (test-physics)
@@ -613,6 +633,7 @@
   (test-shot-payload)
   (test-seat-labels)
   (test-copy-link-app-url)
+  (test-vr-table-and-cue-js)
   (let ((res (list :ok (zerop *fail*)
                    :passed *pass*
                    :failed *fail*

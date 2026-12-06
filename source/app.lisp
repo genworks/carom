@@ -222,7 +222,7 @@ and WebXR multiplayer tables over Gendl and Prompt Lab."
                     (:option :value "72" "72 Hz")
                     (:option :value "90" "90 Hz")
                     (:option :value "120" "120 Hz"))
-                  (:span :id "carom-vr-note" "Drag to orbit, click felt to aim.")))
+                  (:span :id "carom-vr-note" "Drag to orbit, click felt to aim · VR: Right Trigger point & release, Left Trigger + Right Hand stroke, A/X placard")))
               (:div :class "cr-canvas-box"
                 (:canvas :id "carom-3d-canvas")))
             (:div :class "cr-controls"

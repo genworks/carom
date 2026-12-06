@@ -664,9 +664,20 @@ const Carom3DView = (function() {
     teleportArc: null,
     dualGripPrev: null,
     bridgeLocked: false,
+    bridgeSnapped: false,
     lockedBridgePos: null,
     lockedDir: null,
     prevRearProj: null,
+    lockedRearProj0: null,
+    strokeOffset: 0,
+    oneHand: { active: false, canceled: false, lockedAngle: 0, lockedDir3: [1, 0, 0], startHandPos: null, power: 0.35, holdTime: 0 },
+    pointerRay: null,
+    showPlacard: true,
+    placardBtnPrev: false,
+    gripSpinPrev: false,
+    spinTouched: false,
+    lastCueOrigin: null,
+    lastCueDir: null,
     prevFrameTime: 0,
     strokeCooldownUntil: 0,
     hands: { left: null, right: null }
@@ -688,6 +699,25 @@ const Carom3DView = (function() {
   function v3Len(a) { return Math.hypot(a[0], a[1], a[2]); }
   function v3Norm(a) { const l = v3Len(a); return l > 1e-7 ? [a[0]/l, a[1]/l, a[2]/l] : [0,0,-1]; }
   function v3Lerp(a, b, t) { return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]; }
+  function v3RotQ(q, v) {
+    const [qx, qy, qz, qw] = q;
+    const [vx, vy, vz] = v;
+    const tx = 2 * (qy * vz - qz * vy);
+    const ty = 2 * (qz * vx - qx * vz);
+    const tz = 2 * (qx * vy - qy * vx);
+    return [
+      vx + qw * tx + (qy * tz - qz * ty),
+      vy + qw * ty + (qz * tx - qx * tz),
+      vz + qw * tz + (qx * ty - qy * tx)
+    ];
+  }
+  function pulseHaptic(handIn, intensity, durationMs) {
+    try {
+      if (handIn && handIn.gp && handIn.gp.hapticActuators && handIn.gp.hapticActuators[0]) {
+        handIn.gp.hapticActuators[0].pulse(intensity, durationMs);
+      }
+    } catch (e) {}
+  }
 
   function qNlerp(a, b, t) {
     let dot = a[0]*b[0] + a[1]*b[1] + a[2]*b[2] + a[3]*b[3];
@@ -1031,6 +1061,47 @@ const Carom3DView = (function() {
     return t;
   }
 
+  function getVrPlacardTexture() {
+    if (textures.vrPlacard) return textures.vrPlacard;
+    const c = document.createElement('canvas');
+    c.width = 1024; c.height = 320;
+    const g = c.getContext('2d');
+    // Flip Y so canvas top maps to +Y on makeBox() with UNPACK_FLIP_Y_WEBGL = false
+    g.translate(0, c.height);
+    g.scale(1, -1);
+    g.fillStyle = '#17120e';
+    g.fillRect(0, 0, 1024, 320);
+    g.strokeStyle = '#b48432';
+    g.lineWidth = 6;
+    g.strokeRect(8, 8, 1008, 304);
+    g.fillStyle = '#fde68a';
+    g.font = 'bold 30px system-ui, sans-serif';
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    g.fillText('QUEST VR CONTROLS', 34, 48);
+    g.fillStyle = '#d6d3d1';
+    g.font = '22px system-ui, sans-serif';
+    g.textAlign = 'right';
+    g.fillText('Right A / Left X: Toggle Placard', 990, 48);
+    g.strokeStyle = 'rgba(180,132,50,0.45)';
+    g.lineWidth = 2;
+    g.beginPath(); g.moveTo(34, 78); g.lineTo(990, 78); g.stroke();
+    const lines = [
+      'Right Trigger: Point, Hold & Release to Shoot   |   Right Grip or B: Cancel',
+      'Left Trigger + Right Hand: 2-Hand Pool Stroke (auto-aligns near cue ball)',
+      'Left Grip + Left Stick: Adjust English / Spin   |   Left Stick: Teleport',
+      'Right Stick: Snap Turn   |   Both Grips: Move / Rotate Table'
+    ];
+    g.textAlign = 'left';
+    g.fillStyle = '#f5f5f4';
+    g.font = '24px system-ui, sans-serif';
+    lines.forEach((ln, idx) => {
+      g.fillText(ln, 34, 122 + idx * 48);
+    });
+    textures.vrPlacard = uploadCanvasTex(c, true);
+    return textures.vrPlacard;
+  }
+
   function initGL() {
     if (!canvas) return false;
     try {
@@ -1057,7 +1128,7 @@ const Carom3DView = (function() {
         }`;
 
       const fsSrc = `#version 300 es
-        precision mediump float;
+        precision highp float;
         in vec3 vWorldPos;
         in vec3 vNorm;
         in vec2 vUv;
@@ -1186,7 +1257,7 @@ const Carom3DView = (function() {
     [[-1.08, -0.48], [1.08, -0.48], [-1.08, 0.48], [1.08, 0.48]].forEach(([lx, lz]) => {
       drawMesh(meshes.box, tableM(lx, H * 0.45, lz, null, 0.12, H * 0.9, 0.12), [0.34, 0.20, 0.12, 1], textures.walnut, false);
     });
-    drawMesh(meshes.box, tableM(0, H - 0.055, 0, null, 2.66, 0.11, 1.39), [0.36, 0.21, 0.12, 1], textures.walnut, false);
+    drawMesh(meshes.box, tableM(0, H - 0.068, 0, null, 2.66, 0.11, 1.39), [0.36, 0.21, 0.12, 1], textures.walnut, false);
 
     // Green baize slate surface
     drawMesh(meshes.box, tableM(0, H - 0.005, 0, null, 2.54, 0.01, 1.27), [1, 1, 1, 1], textures.felt, false);
@@ -1207,11 +1278,11 @@ const Carom3DView = (function() {
       });
     });
 
-    // 6 Leather/brass pockets
+    // 6 Leather/brass pockets (crisp positive clearances above felt H for Quest depth buffers)
     (appState.pockets || []).forEach(pk => {
       const px = pk.x, pz = -pk.y, pr = (pk.r || 0.055) * 2.0;
-      drawMesh(meshes.cyl, tableM(px, H + 0.002, pz, null, pr * 1.15, 0.008, pr * 1.15), brass, null, false);
-      drawMesh(meshes.cyl, tableM(px, H + 0.004, pz, null, pr * 0.96, 0.010, pr * 0.96), [0.05,0.05,0.06,1], null, true);
+      drawMesh(meshes.cyl, tableM(px, H + 0.004, pz, null, pr * 1.15, 0.004, pr * 1.15), brass, null, false);
+      drawMesh(meshes.cyl, tableM(px, H + 0.006, pz, null, pr * 0.96, 0.004, pr * 0.96), [0.05,0.05,0.06,1], null, true);
     });
 
     // Balls + contact shadows
@@ -1222,7 +1293,7 @@ const Carom3DView = (function() {
     for (let i = 0; i < balls.length; i++) {
       const b = balls[i];
       if (!b.active) continue;
-      drawMesh(meshes.cyl, tableM(b.x, H + 0.0015, -b.y, null, r*2.1, 0.002, r*2.1), [0,0,0,0.36], null, true);
+      drawMesh(meshes.cyl, tableM(b.x, H + 0.0025, -b.y, null, r*2.1, 0.002, r*2.1), [0,0,0,0.36], null, true);
     }
     gl.disable(gl.BLEND);
 
@@ -1240,9 +1311,9 @@ const Carom3DView = (function() {
         if (xr.session && xr.lockedDir && xr.bridgeLocked) {
           const d2 = v3Norm([xr.lockedDir[0], 0, xr.lockedDir[2]]);
           dirX = d2[0]; dirZ = d2[2];
-        } else if (xr.session && xr.hands.left && xr.hands.right) {
-          const d = v3Norm(v3Sub(xr.hands.left.pos, xr.hands.right.pos));
-          dirX = d[0]; dirZ = d[2];
+        } else if (xr.session && xr.oneHand.active) {
+          dirX = Math.cos(xr.oneHand.lockedAngle);
+          dirZ = -Math.sin(xr.oneHand.lockedAngle);
         } else {
           dirX = Math.cos(appState.aimAngle);
           dirZ = -Math.sin(appState.aimAngle);
@@ -1269,11 +1340,11 @@ const Carom3DView = (function() {
             if (th > 0.001 && th < bestT) bestT = th;
           }
         }
-        // Dotted aim raycast dots
+        // Dotted aim raycast dots (clear H + 0.008 above felt)
         const dots = Math.min(28, Math.max(3, Math.floor(bestT / 0.07)));
         for (let k = 1; k <= dots; k++) {
           const dist = (k / dots) * bestT;
-          drawMesh(meshes.sphere, tableM(cue.x + dx*dist, H + 0.006, -(cue.y + dy*dist), null, 0.005, 0.005, 0.005), [1, 0.95, 0.72, 1], null, true);
+          drawMesh(meshes.sphere, tableM(cue.x + dx*dist, H + 0.008, -(cue.y + dy*dist), null, 0.005, 0.005, 0.005), [1, 0.95, 0.72, 1], null, true);
         }
         // Phantom ghost ball
         gl.enable(gl.BLEND);
@@ -1281,24 +1352,70 @@ const Carom3DView = (function() {
         drawMesh(meshes.sphere, tableM(cue.x + dx*bestT, H + r, -(cue.y + dy*bestT), null, r*0.98, r*0.98, r*0.98), [1, 0.85, 0.25, 0.35], null, true);
         gl.disable(gl.BLEND);
 
-        // Cue stick
-        let cueOrigin = [cue.x - dirX*0.75, H + r + 0.05, -cue.y - dirZ*0.75];
+        // Cue stick (slides realistically during 2-hand stroke and pulls back during 1-hand charge)
         let cueStickDir = [dirX, -0.06, dirZ];
-        if (xr.session && xr.hands.left && xr.hands.right) {
-          const bp = xr.bridgeLocked ? xr.lockedBridgePos : xr.hands.left.pos;
-          const rp = xr.hands.right.pos;
-          cueStickDir = xr.bridgeLocked ? xr.lockedDir : v3Norm(v3Sub(bp, rp));
-          cueOrigin = v3Sub(bp, v3Scale(cueStickDir, 0.55));
+        let cueDirNorm = v3Norm(cueStickDir);
+        let cueOrigin;
+        if (xr.session && xr.bridgeLocked && xr.lockedDir) {
+          cueStickDir = xr.lockedDir;
+          cueDirNorm = v3Norm(cueStickDir);
+          const cuePos3 = [cue.x, H + r, -cue.y];
+          const restTip = xr.bridgeSnapped
+            ? v3Sub(cuePos3, v3Scale(cueDirNorm, r + 0.035))
+            : v3Add(xr.lockedBridgePos, v3Scale(cueDirNorm, 0.14));
+          const slidTip = v3Add(restTip, v3Scale(cueDirNorm, xr.strokeOffset || 0));
+          cueOrigin = v3Sub(slidTip, v3Scale(cueDirNorm, 0.69));
+        } else if (xr.session && xr.oneHand.active) {
+          const back = 0.03 + (xr.oneHand.power || 0) * 0.34;
+          const pullTip = [cue.x - dirX * (r + back), H + r + 0.012 + back * 0.06, -cue.y - dirZ * (r + back)];
+          cueOrigin = v3Sub(pullTip, v3Scale(cueDirNorm, 0.69));
+        } else {
+          const restTip = [cue.x - dirX * (r + 0.035), H + r + 0.012, -cue.y - dirZ * (r + 0.035)];
+          cueOrigin = v3Sub(restTip, v3Scale(cueDirNorm, 0.69));
         }
+        xr.lastCueOrigin = cueOrigin;
+        xr.lastCueDir = cueDirNorm;
         const cueQ = quatFromDir(cueStickDir);
         drawMesh(meshes.cue, tableM(cueOrigin[0], cueOrigin[1], cueOrigin[2], cueQ, 0.022, 1.38, 0.022), [0.82, 0.62, 0.38, 1], textures.walnut, false);
 
-        // In-VR cue-ball English HUD indicator above cue ball
+        // Visible 3D power bar over/beside cue when charging 1-hand shot
+        if (xr.session && xr.oneHand.active) {
+          const pwr = Math.max(0.05, Math.min(1.0, xr.oneHand.power || 0));
+          const aimAng = xr.oneHand.lockedAngle;
+          const barQ = qFromAxisAngle(0, 1, 0, aimAng);
+          const barPos = [cue.x - dirX * 0.44, H + 0.14, -cue.y - dirZ * 0.44];
+          drawMesh(meshes.box, tableM(barPos[0], barPos[1], barPos[2], barQ, 0.28, 0.018, 0.018), [0.12, 0.10, 0.09, 1], null, true);
+          const fillLen = Math.max(0.012, 0.26 * pwr);
+          const off = -0.13 + fillLen * 0.5;
+          const fillCol = pwr < 0.5
+            ? [0.25 + pwr * 1.4, 0.90, 0.35 - pwr * 0.3, 1]
+            : [0.96, 0.90 - (pwr - 0.5) * 1.3, 0.20, 1];
+          drawMesh(meshes.box, tableM(barPos[0] + dirX * off, barPos[1], barPos[2] + dirZ * off, barQ, fillLen, 0.022, 0.022), fillCol, null, true);
+        }
+
+        // In-VR 1-hand aim pointer ray & felt reticle while hovering
+        if (xr.session && !xr.bridgeLocked && xr.pointerRay) {
+          const pr = xr.pointerRay;
+          const mid = v3Scale(v3Add(pr.origin, pr.hit), 0.5);
+          const rayQ = quatFromDir(pr.dir);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          drawMesh(meshes.cyl, tableM(mid[0], mid[1], mid[2], rayQ, 0.004, pr.t, 0.004), [0.45, 0.88, 1.0, 0.32], null, true);
+          drawMesh(meshes.cyl, tableM(pr.hit[0], H + 0.006, pr.hit[2], null, 0.072, 0.0025, 0.072), [0.35, 0.95, 1.0, 0.42], null, true);
+          gl.disable(gl.BLEND);
+          drawMesh(meshes.cyl, tableM(pr.hit[0], H + 0.0075, pr.hit[2], null, 0.016, 0.003, 0.016), [1.0, 0.92, 0.40, 1], null, true);
+        }
+
+        // In-VR cue-ball English HUD indicator (offset higher & sideways so aim dots stay unobstructed)
         if (xr.session) {
           const sx = appState.spin ? appState.spin[0] : 0;
           const sy = appState.spin ? appState.spin[1] : 0;
-          drawMesh(meshes.sphere, tableM(cue.x, H + 0.16, -cue.y, null, 0.042, 0.042, 0.042), [0.96, 0.94, 0.88, 1], null, true);
-          drawMesh(meshes.sphere, tableM(cue.x + sx*0.03, H + 0.16 + sy*0.03, -cue.y + 0.035, null, 0.011, 0.011, 0.011), [0.88, 0.15, 0.15, 1], null, true);
+          const rightX = -dirZ, rightZ = dirX;
+          const ex = cue.x - rightX * 0.14;
+          const ey = H + 0.24;
+          const ez = -cue.y - rightZ * 0.14;
+          drawMesh(meshes.sphere, tableM(ex, ey, ez, null, 0.028, 0.028, 0.028), [0.96, 0.94, 0.88, 1], null, true);
+          drawMesh(meshes.sphere, tableM(ex + rightX * (sx * 0.021) - dirX * 0.024, ey + sy * 0.021, ez + rightZ * (sx * 0.021) - dirZ * 0.024, null, 0.0075, 0.0075, 0.0075), [0.88, 0.15, 0.15, 1], null, true);
         }
       }
     }
@@ -1344,11 +1461,23 @@ const Carom3DView = (function() {
       if (!activeIds.has(k)) smoothedAvatars.delete(k);
     }
 
-    // XR controller hands & teleport arc
+    // XR controller hands, controls placard & teleport arc
     if (xr.session) {
+      if (xr.showPlacard) {
+        drawMesh(meshes.box, tableM(1.68, H + 0.38, 0, qFromAxisAngle(0, 1, 0, -Math.PI * 0.5), 1.15, 0.36, 0.012), [1, 1, 1, 1], getVrPlacardTexture(), true);
+      }
+      const cueBall = balls.find(b => b.id === 0 && b.active);
       [xr.hands.left, xr.hands.right].forEach((h, idx) => {
         if (!h) return;
-        const col = idx === 0 && xr.bridgeLocked ? [0.25, 0.95, 0.45, 1] : [0.9, 0.75, 0.3, 1];
+        let col = [0.9, 0.75, 0.3, 1];
+        if (idx === 0) {
+          if (xr.bridgeLocked) col = [0.25, 0.95, 0.45, 1];
+          else if (cueBall && appState.canShoot && !appState.animating && v3Len(v3Sub([cueBall.x, H + r, -cueBall.y], h.pos)) <= 0.35) {
+            col = [0.35, 0.92, 0.78, 1];
+          }
+        } else if (xr.oneHand.active) {
+          col = [0.35, 0.85, 1.0, 1];
+        }
         drawMesh(meshes.sphere, tableM(h.pos[0], h.pos[1], h.pos[2], h.quat, 0.036, 0.036, 0.036), col, null, false);
       });
       if (xr.teleportArc) {
@@ -1477,11 +1606,24 @@ const Carom3DView = (function() {
         if (!gpPose) continue;
         const w = rigToWorld(gpPose.transform.position, gpPose.transform.orientation);
         const rel = worldToTable(w.pos, w.quat);
+        let rayOrigin = rel.pos;
+        let rayDir = v3Norm(v3RotQ(rel.quat, [0, 0, -1]));
+        if (src.targetRaySpace) {
+          const trPose = frame.getPose(src.targetRaySpace, xr.refSpace);
+          if (trPose) {
+            const tw = rigToWorld(trPose.transform.position, trPose.transform.orientation);
+            const trel = worldToTable(tw.pos, tw.quat);
+            rayOrigin = trel.pos;
+            rayDir = v3Norm(v3RotQ(trel.quat, [0, 0, -1]));
+          }
+        }
         const info = {
           src,
           worldPos: w.pos,
           pos: rel.pos,
           quat: rel.quat,
+          rayOrigin,
+          rayDir,
           gp: src.gamepad
         };
         if (src.handedness === 'left') leftIn = info;
@@ -1490,7 +1632,19 @@ const Carom3DView = (function() {
       xr.hands.left = leftIn;
       xr.hands.right = rightIn;
 
-      // Snap turn (right stick X) & Arc Floor Teleport (left stick Y > 0.65)
+      // Toggle controls legend placard via Right A or Left X (buttons[4])
+      const placardBtn = !!((rightIn && rightIn.gp && rightIn.gp.buttons[4] && rightIn.gp.buttons[4].pressed) ||
+                            (leftIn && leftIn.gp && leftIn.gp.buttons[4] && leftIn.gp.buttons[4].pressed));
+      if (placardBtn && !xr.placardBtnPrev) {
+        xr.showPlacard = !xr.showPlacard;
+        pulseHaptic(rightIn || leftIn, 0.2, 15);
+      }
+      xr.placardBtnPrev = placardBtn;
+
+      const lGrip = !!(leftIn && leftIn.gp && leftIn.gp.buttons[1] && leftIn.gp.buttons[1].pressed);
+      const rGrip = !!(rightIn && rightIn.gp && rightIn.gp.buttons[1] && rightIn.gp.buttons[1].pressed);
+
+      // Snap turn (right stick X)
       if (rightIn && rightIn.gp && rightIn.gp.axes.length >= 3) {
         const ax = rightIn.gp.axes[2];
         if (Math.abs(ax) > 0.65 && !xr.snapCooldown) {
@@ -1500,37 +1654,59 @@ const Carom3DView = (function() {
           xr.snapCooldown = false;
         }
       }
-      if (leftIn && leftIn.gp && leftIn.gp.axes.length >= 4) {
-        const ay = leftIn.gp.axes[3];
-        if (ay < -0.55) {
-          // Compute parabolic teleport arc to floor y = 0
-          const fwd = v3Norm(v3Sub(
-            [leftIn.worldPos[0], leftIn.worldPos[1], leftIn.worldPos[2]],
-            [xr.rig.x, leftIn.worldPos[1] + 0.1, xr.rig.z]
-          ));
-          const pts = [];
-          let p0 = leftIn.worldPos.slice();
-          let v0 = [fwd[0]*4.0, 1.4, fwd[2]*4.0];
-          for (let i = 0; i < 18; i++) {
-            const t = i * 0.045;
-            const px = p0[0] + v0[0]*t;
-            const py = p0[1] + v0[1]*t - 4.9*t*t;
-            const pz = p0[2] + v0[2]*t;
-            pts.push([px, Math.max(0.01, py), pz]);
-            if (py <= 0.01) break;
+
+      // Left Grip + Left Stick adjusts English/spin (centered cleanly otherwise)
+      if (lGrip && !rGrip && leftIn && leftIn.gp) {
+        xr.teleportArc = null;
+        if (!xr.gripSpinPrev) xr.spinTouched = false;
+        const axes = leftIn.gp.axes || [];
+        const ax = axes.length >= 3 ? axes[2] : 0;
+        const ay = axes.length >= 4 ? axes[3] : 0;
+        const mag = Math.hypot(ax, ay);
+        if (mag > 0.15) {
+          const sx = mag > 1 ? ax / mag : ax;
+          const sy = mag > 1 ? -ay / mag : -ay;
+          if (callbacks.setSpin) callbacks.setSpin(sx, sy);
+          xr.spinTouched = true;
+        } else if (leftIn.gp.buttons[3] && leftIn.gp.buttons[3].pressed) {
+          if (callbacks.setSpin) callbacks.setSpin(0, 0);
+          xr.spinTouched = true;
+        }
+      } else {
+        if (xr.gripSpinPrev && !lGrip && !xr.spinTouched && !rGrip) {
+          if (callbacks.setSpin) callbacks.setSpin(0, 0);
+        }
+        // Arc Floor Teleport (left stick forward when Left Grip not held)
+        if (!lGrip && leftIn && leftIn.gp && leftIn.gp.axes.length >= 4) {
+          const ay = leftIn.gp.axes[3];
+          if (ay < -0.55) {
+            const fwd = v3Norm(v3Sub(
+              [leftIn.worldPos[0], leftIn.worldPos[1], leftIn.worldPos[2]],
+              [xr.rig.x, leftIn.worldPos[1] + 0.1, xr.rig.z]
+            ));
+            const pts = [];
+            let p0 = leftIn.worldPos.slice();
+            let v0 = [fwd[0]*4.0, 1.4, fwd[2]*4.0];
+            for (let i = 0; i < 18; i++) {
+              const t = i * 0.045;
+              const px = p0[0] + v0[0]*t;
+              const py = p0[1] + v0[1]*t - 4.9*t*t;
+              const pz = p0[2] + v0[2]*t;
+              pts.push([px, Math.max(0.01, py), pz]);
+              if (py <= 0.01) break;
+            }
+            xr.teleportArc = pts;
+          } else if (xr.teleportArc) {
+            const end = xr.teleportArc[xr.teleportArc.length - 1];
+            xr.rig.x = end[0];
+            xr.rig.z = end[2];
+            xr.teleportArc = null;
           }
-          xr.teleportArc = pts;
-        } else if (xr.teleportArc) {
-          const end = xr.teleportArc[xr.teleportArc.length - 1];
-          xr.rig.x = end[0];
-          xr.rig.z = end[2];
-          xr.teleportArc = null;
         }
       }
+      xr.gripSpinPrev = lGrip;
 
       // Dual-grip Table Grab-Rotate (small-room mode)
-      const lGrip = leftIn && leftIn.gp && leftIn.gp.buttons[1] && leftIn.gp.buttons[1].pressed;
-      const rGrip = rightIn && rightIn.gp && rightIn.gp.buttons[1] && rightIn.gp.buttons[1].pressed;
       if (lGrip && rGrip) {
         const mid = v3Scale(v3Add(leftIn.worldPos, rightIn.worldPos), 0.5);
         const ang = Math.atan2(rightIn.worldPos[2] - leftIn.worldPos[2], rightIn.worldPos[0] - leftIn.worldPos[0]);
@@ -1540,47 +1716,159 @@ const Carom3DView = (function() {
           xr.tableTf.yaw += ang - xr.dualGripPrev.ang;
         }
         xr.dualGripPrev = { mid, ang };
+        xr.oneHand.active = false;
       } else {
         xr.dualGripPrev = null;
       }
 
-      // Two-hand Lock-and-Stroke Cue Mechanic
-      if (leftIn && rightIn && appState.canShoot && !appState.animating) {
-        const trigPressed = leftIn.gp && leftIn.gp.buttons[0] && leftIn.gp.buttons[0].pressed;
-        if (trigPressed) {
+      const cue = (appState.balls || []).find(b => b.id === 0 && b.active);
+      const cuePos3 = cue ? [cue.x, 0.76 + 0.0285, -cue.y] : null;
+
+      // Two-hand Lock-and-Stroke Cue Mechanic (Left Trigger lock + Right Hand stroke)
+      if (leftIn && rightIn && appState.canShoot && !appState.animating && !(lGrip && rGrip)) {
+        const lTrig = !!(leftIn.gp && leftIn.gp.buttons[0] && leftIn.gp.buttons[0].pressed);
+        if (lTrig) {
+          xr.oneHand.active = false;
           if (!xr.bridgeLocked) {
             xr.bridgeLocked = true;
             xr.lockedBridgePos = leftIn.pos.slice();
-            xr.lockedDir = v3Norm(v3Sub(leftIn.pos, rightIn.pos));
-            xr.prevRearProj = v3Dot(rightIn.pos, xr.lockedDir);
+            const rawDir = v3Norm(v3Sub(leftIn.pos, rightIn.pos));
+            if (cuePos3) {
+              const toCue = v3Sub(cuePos3, xr.lockedBridgePos);
+              const dCue = v3Len(toCue);
+              if (dCue <= 0.35 && dCue > 0.02 && v3Dot(rawDir, v3Norm(toCue)) > 0.0) {
+                xr.lockedDir = v3Norm(toCue);
+                xr.bridgeSnapped = true;
+              } else {
+                xr.lockedDir = rawDir;
+                xr.bridgeSnapped = false;
+              }
+            } else {
+              xr.lockedDir = rawDir;
+              xr.bridgeSnapped = false;
+            }
+            xr.lockedRearProj0 = v3Dot(rightIn.pos, xr.lockedDir);
+            xr.prevRearProj = xr.lockedRearProj0;
+            xr.strokeOffset = 0;
+            callbacks.setAim(Math.atan2(-xr.lockedDir[2], xr.lockedDir[0]));
+            pulseHaptic(leftIn, 0.25, 16);
           } else {
             const curProj = v3Dot(rightIn.pos, xr.lockedDir);
             const vStroke = (curProj - xr.prevRearProj) / Math.max(0.004, dt);
             xr.prevRearProj = curProj;
-            const cue = (appState.balls || []).find(b => b.id === 0 && b.active);
-            if (cue && ts > xr.strokeCooldownUntil) {
-              const cuePos3 = [cue.x, 0.76 + 0.0285, -cue.y];
-              const tipPos = v3Add(xr.lockedBridgePos, v3Scale(xr.lockedDir, 0.18));
-              const distCue = v3Len(v3Sub(tipPos, cuePos3));
-              if (distCue <= 0.0285 * 2.2 && vStroke > 0.28) {
+            xr.strokeOffset = Math.max(-0.45, Math.min(0.35, curProj - xr.lockedRearProj0));
+            if (cuePos3 && ts > xr.strokeCooldownUntil && vStroke > 0.22) {
+              const dirNorm = v3Norm(xr.lockedDir);
+              const restTip = xr.bridgeSnapped
+                ? v3Sub(cuePos3, v3Scale(dirNorm, 0.0285 + 0.035))
+                : v3Add(xr.lockedBridgePos, v3Scale(dirNorm, 0.14));
+              const tipPos = v3Add(restTip, v3Scale(dirNorm, xr.strokeOffset));
+              const diff = v3Sub(tipPos, cuePos3);
+              const distCue = v3Len(diff);
+              const along = v3Dot(diff, dirNorm);
+              const perp = v3Len(v3Sub(diff, v3Scale(dirNorm, along)));
+              if (distCue <= 0.0285 * 2.5 || (xr.bridgeSnapped && along >= -0.045 && along <= 0.14 && perp <= 0.09)) {
                 xr.strokeCooldownUntil = ts + 900;
-                const intensity = Math.min(1.0, Math.max(0.2, vStroke / 3.2));
-                try {
-                  if (rightIn.gp && rightIn.gp.hapticActuators && rightIn.gp.hapticActuators[0]) {
-                    rightIn.gp.hapticActuators[0].pulse(intensity, 25);
-                  }
-                } catch (e) {}
-                const shotSpeed = Math.min(5.5, Math.max(0.5, vStroke * 1.35));
+                const intensity = Math.min(1.0, Math.max(0.25, vStroke / 2.8));
+                pulseHaptic(leftIn, intensity, 28);
+                pulseHaptic(rightIn, intensity, 25);
+                const shotSpeed = Math.min(5.5, Math.max(0.45, vStroke * 1.35));
                 callbacks.shootVector([xr.lockedDir[0], -xr.lockedDir[2]], shotSpeed);
               }
             }
           }
         } else {
           xr.bridgeLocked = false;
+          xr.bridgeSnapped = false;
           xr.lockedBridgePos = null;
           xr.lockedDir = null;
           xr.prevRearProj = null;
+          xr.lockedRearProj0 = null;
+          xr.strokeOffset = 0;
         }
+      } else {
+        xr.bridgeLocked = false;
+        xr.bridgeSnapped = false;
+        xr.lockedBridgePos = null;
+        xr.lockedDir = null;
+        xr.prevRearProj = null;
+        xr.lockedRearProj0 = null;
+        xr.strokeOffset = 0;
+      }
+
+      // Effortless 1-Hand Point-and-Shoot (Right Trigger)
+      xr.pointerRay = null;
+      if (rightIn && appState.canShoot && !appState.animating && !xr.bridgeLocked && !(lGrip && rGrip)) {
+        const ro = rightIn.rayOrigin;
+        const rd = rightIn.rayDir;
+        if (Math.abs(rd[1]) > 1e-4) {
+          const tHit = (0.7885 - ro[1]) / rd[1];
+          if (tHit > 0.05 && tHit < 12.0) {
+            const hx = ro[0] + rd[0] * tHit;
+            const hz = ro[2] + rd[2] * tHit;
+            if (Math.abs(hx) <= 1.55 && Math.abs(hz) <= 0.90) {
+              xr.pointerRay = { origin: ro, dir: rd, hit: [hx, 0.7885, hz], t: tHit };
+              if (!xr.oneHand.active && !xr.oneHand.canceled && cue) {
+                const tx = hx - cue.x;
+                const ty = (-hz) - cue.y;
+                if (Math.hypot(tx, ty) > 0.03) {
+                  callbacks.setAim(Math.atan2(ty, tx));
+                }
+              }
+            }
+          }
+        }
+
+        const rTrig = !!(rightIn.gp && rightIn.gp.buttons[0] && rightIn.gp.buttons[0].pressed);
+        const rBBtn = !!(rightIn.gp && rightIn.gp.buttons[5] && rightIn.gp.buttons[5].pressed);
+        if (xr.oneHand.canceled) {
+          if (!rTrig) xr.oneHand.canceled = false;
+        } else if (rTrig && !xr.oneHand.active) {
+          if (ts > xr.strokeCooldownUntil) {
+            let ang = appState.aimAngle || 0;
+            if (xr.pointerRay && cue) {
+              const tx = xr.pointerRay.hit[0] - cue.x;
+              const ty = (-xr.pointerRay.hit[2]) - cue.y;
+              if (Math.hypot(tx, ty) > 0.03) ang = Math.atan2(ty, tx);
+            }
+            callbacks.setAim(ang);
+            xr.oneHand.active = true;
+            xr.oneHand.lockedAngle = ang;
+            xr.oneHand.lockedDir3 = [Math.cos(ang), 0, -Math.sin(ang)];
+            xr.oneHand.startHandPos = rightIn.pos.slice();
+            xr.oneHand.holdTime = 0;
+            xr.oneHand.power = 0.20;
+            callbacks.setPower(0.20);
+            pulseHaptic(rightIn, 0.25, 18);
+          }
+        } else if (rTrig && xr.oneHand.active) {
+          if (rGrip || rBBtn) {
+            xr.oneHand.active = false;
+            xr.oneHand.canceled = true;
+            pulseHaptic(rightIn, 0.15, 35);
+          } else {
+            xr.oneHand.holdTime += dt;
+            const pullDist = -v3Dot(v3Sub(rightIn.pos, xr.oneHand.startHandPos), xr.oneHand.lockedDir3);
+            let pwr;
+            if (pullDist > 0.04) {
+              pwr = Math.max(0.12, Math.min(1.0, pullDist / 0.32));
+            } else {
+              pwr = 0.15 + 0.85 * (0.5 - 0.5 * Math.cos((xr.oneHand.holdTime / 1.4) * Math.PI));
+            }
+            xr.oneHand.power = pwr;
+            callbacks.setPower(pwr);
+          }
+        } else if (!rTrig && xr.oneHand.active) {
+          xr.oneHand.active = false;
+          const pwr = Math.max(0.08, Math.min(1.0, xr.oneHand.power || 0.2));
+          const spd = 0.6 + pwr * 4.4;
+          xr.strokeCooldownUntil = ts + 700;
+          pulseHaptic(rightIn, Math.min(1.0, 0.25 + pwr * 0.75), 30);
+          callbacks.shootVector([Math.cos(xr.oneHand.lockedAngle), Math.sin(xr.oneHand.lockedAngle)], spd);
+        }
+      } else {
+        xr.oneHand.active = false;
+        xr.oneHand.canceled = false;
       }
 
       // Render both VR views
@@ -1612,9 +1900,9 @@ const Carom3DView = (function() {
         head: [...hRel.pos, ...hRel.quat],
         leftHand: leftIn ? [...leftIn.pos, ...leftIn.quat] : [-0.2, 1.05, 0.8, 0,0,0,1],
         rightHand: rightIn ? [...rightIn.pos, ...rightIn.quat] : [0.2, 1.05, 0.8, 0,0,0,1],
-        aiming: !!(leftIn && rightIn),
-        cueOrigin: leftIn ? leftIn.pos : [0, 0.8, 0],
-        cueDir: (leftIn && rightIn) ? v3Norm(v3Sub(leftIn.pos, rightIn.pos)) : [1, 0, 0]
+        aiming: !!(appState.canShoot && (xr.bridgeLocked || xr.oneHand.active || xr.pointerRay || (leftIn && rightIn))),
+        cueOrigin: xr.lastCueOrigin || (leftIn ? leftIn.pos : [0, 0.8, 0]),
+        cueDir: xr.lastCueDir || ((leftIn && rightIn) ? v3Norm(v3Sub(leftIn.pos, rightIn.pos)) : [1, 0, 0])
       };
     }
 
@@ -1647,7 +1935,19 @@ const Carom3DView = (function() {
         xr.session = null;
         xr.refSpace = null;
         xr.bridgeLocked = false;
+        xr.bridgeSnapped = false;
+        xr.lockedBridgePos = null;
+        xr.lockedDir = null;
+        xr.prevRearProj = null;
+        xr.lockedRearProj0 = null;
+        xr.strokeOffset = 0;
+        xr.oneHand.active = false;
+        xr.oneHand.canceled = false;
+        xr.pointerRay = null;
         xr.teleportArc = null;
+        xr.placardBtnPrev = false;
+        xr.gripSpinPrev = false;
+        xr.spinTouched = false;
       });
       session.requestAnimationFrame((t, f) => onXRFrame(t, f, getStateFn, callbacks));
       return { ok: true };
@@ -2035,19 +2335,22 @@ const CaromClient = (function() {
     updateDiagnostics();
   }
 
-  function bindEnglishPad() {
-    const pad = document.getElementById('carom-spin-pad');
+  function updateSpin(sx, sy) {
+    const r2 = sx*sx + sy*sy;
+    if (r2 > 1) { const k = 1/Math.sqrt(r2); sx *= k; sy *= k; }
+    state.spin = [Number(sx.toFixed(2)), Number(sy.toFixed(2))];
     const dot = document.getElementById('carom-spin-dot');
     const label = document.getElementById('carom-spin-label');
-    if (!pad || !dot) return;
-    function updateSpin(sx, sy) {
-      const r2 = sx*sx + sy*sy;
-      if (r2 > 1) { const k = 1/Math.sqrt(r2); sx *= k; sy *= k; }
-      state.spin = [Number(sx.toFixed(2)), Number(sy.toFixed(2))];
-      dot.style.left = ((sx * 0.42 + 0.5) * 100) + '%';
-      dot.style.top = ((-sy * 0.42 + 0.5) * 100) + '%';
-      if (label) label.textContent = 'English: (' + state.spin[0] + ', ' + state.spin[1] + ')';
+    if (dot) {
+      dot.style.left = ((state.spin[0] * 0.42 + 0.5) * 100) + '%';
+      dot.style.top = ((-state.spin[1] * 0.42 + 0.5) * 100) + '%';
     }
+    if (label) label.textContent = 'English: (' + state.spin[0] + ', ' + state.spin[1] + ')';
+  }
+
+  function bindEnglishPad() {
+    const pad = document.getElementById('carom-spin-pad');
+    if (!pad) return;
     let dragging = false;
     function pick(ev) {
       const rect = pad.getBoundingClientRect();
@@ -2094,6 +2397,7 @@ const CaromClient = (function() {
     const callbacks = {
       getState: () => state,
       setAim: (ang) => { state.aimAngle = ang; },
+      setSpin: (sx, sy) => { updateSpin(sx, sy); },
       setPower: (p) => {
         state.power = p;
         const sl = document.getElementById('carom-power-slider');
